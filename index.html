@@ -48,10 +48,17 @@
                 savedKey = (localStorage.getItem(MAPS_STORAGE_KEY) || '').trim();
             } catch (e) {}
 
+            if (savedKey === 'TU_CLAVE_DE_GOOGLE_MAPS') {
+                savedKey = '';
+                try {
+                    localStorage.removeItem(MAPS_STORAGE_KEY);
+                } catch (e) {}
+            }
+
             if (!savedKey) {
                 const params = new URLSearchParams(window.location.search);
                 const urlKey = (params.get('maps_key') || '').trim();
-                if (urlKey) {
+                if (urlKey && urlKey !== 'TU_CLAVE_DE_GOOGLE_MAPS') {
                     savedKey = urlKey;
                     try {
                         localStorage.setItem(MAPS_STORAGE_KEY, savedKey);
@@ -400,7 +407,8 @@
     <!-- SCRIPT PRINCIPAL -->
     <script>
         function setTeamTrackerMapsKey(newKey) {
-            const clean = (newKey || '').trim();
+            const raw = (newKey || '').trim();
+            const clean = raw === 'TU_CLAVE_DE_GOOGLE_MAPS' ? '' : raw;
             try {
                 if (clean) {
                     localStorage.setItem('teamtracker_maps_key', clean);
@@ -545,7 +553,7 @@
                 }
             }
 
-            if (typeof renderUserDropdown === 'function') renderUserDropdown();
+            if (typeof renderActiveAthletesDropdown === 'function') renderActiveAthletesDropdown();
             if (typeof renderRealRanking === 'function') renderRealRanking();
             if (typeof renderFilteredFeed === 'function') renderFilteredFeed();
             syncAvatarPermissionsUI();
@@ -785,8 +793,8 @@
 
             container.innerHTML = activeAthletes.map(([name, count]) => {
                 const avatarUrl = getAvatarForAthlete(name);
-                const safeName = name.replace(/'/g, "\'");
-                const safeAvatar = avatarUrl.replace(/'/g, "\'");
+                const safeName = name.replace(/'/g, "\\'");
+                const safeAvatar = avatarUrl.replace(/'/g, "\\'");
                 return `
                     <button onclick="filterByUser('${safeName}', '${safeAvatar}')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-lime-400 flex items-center justify-between gap-2">
                         <span class="flex items-center space-x-2 truncate">
@@ -1076,7 +1084,7 @@
             let html = '';
             filtered.forEach((act, index) => {
                 const avatarUrl = getAvatarForAthlete(act.owner);
-                const safeId = String(act.id).replace(/'/g, "\'");
+                const safeId = String(act.id).replace(/'/g, "\\'");
 
                 html += `
                     <div class="bg-slate-900/90 border border-slate-800 hover:border-lime-500/40 transition-all rounded-2xl overflow-hidden shadow-xl p-5 space-y-3 cursor-pointer" onclick="openRouteDetailPageById('${safeId}')">
@@ -1264,7 +1272,10 @@
                 const renderRouteFallbackCanvas = (isAuthOrQuotaIssue) => {
                     const coords = extractRouteCoords();
                     const hasSavedKey = (() => {
-                        try { return Boolean((localStorage.getItem('teamtracker_maps_key') || '').trim()); }
+                        try {
+                            const k = (localStorage.getItem('teamtracker_maps_key') || '').trim();
+                            return Boolean(k && k !== 'TU_CLAVE_DE_GOOGLE_MAPS');
+                        }
                         catch (e) { return false; }
                     })();
                     const reasonText = isAuthOrQuotaIssue
@@ -1640,18 +1651,81 @@
         function closeRouteDetailPage() { document.getElementById('routeDetailPage').classList.add('hidden'); }
 
         function openAvatarModal(memberName, imgId) {
+            const canonical = resolveCanonicalMemberName(memberName);
+            if (!canEditMemberAvatar(canonical)) {
+                showToast('Selecciona tu perfil en la barra superior para cambiar tu avatar.');
+                return;
+            }
             currentAvatarImgId = imgId;
-            document.getElementById('avatarModalTitle').innerHTML = `<i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar de ${memberName}`;
-            document.getElementById('newAvatarUrlInput').value = document.getElementById(imgId).src;
+            currentAvatarMemberName = canonical;
+            document.getElementById('avatarModalTitle').innerHTML = `<i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar de ${canonical}`;
+            document.getElementById('newAvatarUrlInput').value = AVATARES[canonical] || document.getElementById(imgId).src;
+            const fileInput = document.getElementById('newAvatarFileInput');
+            if (fileInput) fileInput.value = '';
+            const statusEl = document.getElementById('avatarFileStatus');
+            if (statusEl) statusEl.textContent = 'Se guarda localmente en este navegador para tu perfil activo.';
             document.getElementById('avatarModal').classList.remove('hidden');
         }
 
-        function closeAvatarModal() { document.getElementById('avatarModal').classList.add('hidden'); }
+        function closeAvatarModal() {
+            document.getElementById('avatarModal').classList.add('hidden');
+            currentAvatarImgId = null;
+            currentAvatarMemberName = null;
+        }
+
+        function handleAvatarFileChange(input) {
+            const file = input && input.files && input.files[0];
+            const statusEl = document.getElementById('avatarFileStatus');
+            if (!file) return;
+
+            if (!file.type || !file.type.startsWith('image/')) {
+                if (statusEl) statusEl.textContent = 'Selecciona un archivo de imagen válido.';
+                return;
+            }
+
+            if (file.size > 2 * 1024 * 1024) {
+                if (statusEl) statusEl.textContent = 'La imagen supera los 2 MB; elige una más ligera o usa una URL.';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const dataUrl = String(ev.target.result || '');
+                if (!dataUrl) return;
+                document.getElementById('newAvatarUrlInput').value = dataUrl;
+                if (statusEl) statusEl.textContent = `Imagen lista: ${file.name}`;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function persistAvatarForMember(memberName, urlOrData) {
+            const canonical = resolveCanonicalMemberName(memberName);
+            if (!canonical) return;
+            AVATARES[canonical] = urlOrData;
+            const customMap = loadCustomAvatars();
+            customMap[canonical] = urlOrData;
+            saveCustomAvatarsMap(customMap);
+            syncAllAvatarsAcrossUI();
+        }
+
+        function resetCurrentAvatar() {
+            if (!currentAvatarMemberName) return;
+            const canonical = resolveCanonicalMemberName(currentAvatarMemberName);
+            const defaultSrc = AVATARES_DEFAULT[canonical] || getAvatarForAthlete(canonical);
+            AVATARES[canonical] = defaultSrc;
+            const customMap = loadCustomAvatars();
+            delete customMap[canonical];
+            saveCustomAvatarsMap(customMap);
+            document.getElementById('newAvatarUrlInput').value = defaultSrc;
+            syncAllAvatarsAcrossUI();
+            closeAvatarModal();
+            showToast('Avatar restablecido por defecto.');
+        }
 
         function saveNewAvatar() {
             const newUrl = document.getElementById('newAvatarUrlInput').value.trim();
-            if (newUrl && currentAvatarImgId) {
-                document.getElementById(currentAvatarImgId).src = newUrl;
+            if (newUrl && currentAvatarMemberName) {
+                persistAvatarForMember(currentAvatarMemberName, newUrl);
                 closeAvatarModal();
                 showToast('¡Avatar actualizado con éxito!');
             }
