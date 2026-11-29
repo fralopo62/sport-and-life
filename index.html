@@ -14,8 +14,35 @@
     <!-- Supabase JS Client Global CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-    <!-- Google Maps API Oficial (con librería geometry) -->
-    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDS3ktBz-h5TmxoSLJtN_igFqZFNGH39MY&libraries=geometry" async defer></script>
+    <!-- Google Maps API Oficial (cargada en tiempo de ejecución desde localStorage o ?maps_key=) -->
+    <script>
+        (function() {
+            const MAPS_STORAGE_KEY = 'teamtracker_maps_key';
+            let savedKey = '';
+            try {
+                savedKey = (localStorage.getItem(MAPS_STORAGE_KEY) || '').trim();
+            } catch (e) {}
+
+            if (!savedKey) {
+                const params = new URLSearchParams(window.location.search);
+                const urlKey = (params.get('maps_key') || '').trim();
+                if (urlKey) {
+                    savedKey = urlKey;
+                    try {
+                        localStorage.setItem(MAPS_STORAGE_KEY, savedKey);
+                    } catch (e) {}
+                }
+            }
+
+            if (savedKey) {
+                const script = document.createElement('script');
+                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry`;
+                script.async = true;
+                script.defer = true;
+                document.head.appendChild(script);
+            }
+        })();
+    </script>
 
     <!-- Iconos FontAwesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -335,6 +362,18 @@
 
     <!-- SCRIPT PRINCIPAL -->
     <script>
+        function setTeamTrackerMapsKey(newKey) {
+            const clean = (newKey || '').trim();
+            try {
+                if (clean) {
+                    localStorage.setItem('teamtracker_maps_key', clean);
+                } else {
+                    localStorage.removeItem('teamtracker_maps_key');
+                }
+            } catch (e) {}
+            window.location.reload();
+        }
+
         const CORRECT_PIN = "123456";
         const SUPABASE_URL = 'https://nksbxroquxrstakvnpbk.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rc2J4cm9xdXhyc3Rha3ZucGJrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEwMTg3NjQsImV4cCI6MjEwNjU5NDc2NH0.xkUD-kHWVeuShg0s3D2EHp3FpWPStjlQ0n9m2e1koLY';
@@ -364,7 +403,6 @@
             'marinalopezgil@gmail.com': 'Marina López'
         };
 
-        // Solo afecta al user_id indicado (en minúsculas o prefijo) sin tocar a otros usuarios
         const USER_ID_LABELS = {
             '059e1360': 'Francisco López'
         };
@@ -532,7 +570,6 @@
                     from += pageSize;
                 }
 
-                // Unificar etiquetas por user_id si varias filas comparten el mismo user_id
                 const canonicalLabelByUserId = new Map();
                 for (const item of allRows) {
                     const uid = item.user_id ? String(item.user_id) : '';
@@ -644,8 +681,8 @@
 
             container.innerHTML = activeAthletes.map(([name, count]) => {
                 const avatarUrl = getAvatarForAthlete(name);
-                const safeName = name.replace(/'/g, "\\'");
-                const safeAvatar = avatarUrl.replace(/'/g, "\\'");
+                const safeName = name.replace(/'/g, "\'");
+                const safeAvatar = avatarUrl.replace(/'/g, "\'");
                 return `
                     <button onclick="filterByUser('${safeName}', '${safeAvatar}')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-lime-400 flex items-center justify-between gap-2">
                         <span class="flex items-center space-x-2 truncate">
@@ -934,7 +971,7 @@
             let html = '';
             filtered.forEach((act, index) => {
                 const avatarUrl = getAvatarForAthlete(act.owner);
-                const safeId = String(act.id).replace(/'/g, "\\'");
+                const safeId = String(act.id).replace(/'/g, "\'");
 
                 html += `
                     <div class="bg-slate-900/90 border border-slate-800 hover:border-lime-500/40 transition-all rounded-2xl overflow-hidden shadow-xl p-5 space-y-3 cursor-pointer" onclick="openRouteDetailPageById('${safeId}')">
@@ -1199,20 +1236,16 @@
                     const maxEle = Math.max(...elevations);
                     const rawSpan = maxEle - minEle;
 
-                    // Para que una ruta llana (como por el pueblo, con < 2 m de cambio) se vea realmente plana,
-                    // usamos una banda mínima de 12 m centrada en la altitud media (ej. de 8 m a 20 m en Brenes)
-                    // y suavizamos los escalones decimales del GPS.
                     let yMin = minEle;
                     let yMax = maxEle;
                     let plotElevations = elevations;
 
                     if (rawSpan < 3) {
                         const center = (minEle + maxEle) / 2;
-                        const minBand = 40; // banda de 40 m (de 0 m a 40 m en cotas bajas) para que ±0.5 m se vea totalmente plano
+                        const minBand = 40;
                         yMin = Math.max(0, Math.floor((center - minBand / 2) / 5) * 5);
                         yMax = yMin + minBand;
 
-                        // Media móvil amplia (ventana 15) para eliminar por completo el micro-ruido del GPS
                         plotElevations = elevations.map((_, idx, arr) => {
                             const start = Math.max(0, idx - 7);
                             const end = Math.min(arr.length - 1, idx + 7);
@@ -1265,23 +1298,19 @@
                         }
                     });
 
-                    // --- PERFIL DE VELOCIDAD (km/h) ---
                     const speedCanvas = document.getElementById('detailSpeedChart');
                     if (speedCanvas) {
                         const speedCtx = speedCanvas.getContext('2d');
                         const rawSpeeds = [];
 
                         validPoints.forEach((pt, i) => {
-                            // 1) Si la tabla trae velocidad directa (speed_kmh o speed en m/s)
                             let spd = null;
                             if (pt.speed_kmh !== null && pt.speed_kmh !== undefined && !isNaN(Number(pt.speed_kmh))) {
                                 spd = Number(pt.speed_kmh);
                             } else if (pt.speed !== null && pt.speed !== undefined && !isNaN(Number(pt.speed))) {
                                 const val = Number(pt.speed);
-                                // Si viene en m/s suele ser <= 25; si ya es km/h puede ser mayor, pero comparamos con avg_speed de la actividad
                                 spd = (act.avg_speed > 0 && val < act.avg_speed * 0.45) ? val * 3.6 : val;
                             } else if (i > 0) {
-                                // 2) Calcular velocidad entre trackpoints consecutivos usando distancia y timestamp
                                 const prev = validPoints[i - 1];
                                 const t1 = prev.timestamp ? Date.parse(prev.timestamp) : NaN;
                                 const t2 = pt.timestamp ? Date.parse(pt.timestamp) : NaN;
@@ -1313,7 +1342,6 @@
                             rawSpeeds.push(Math.max(0, Math.min(110, Number(spd || 0))));
                         });
 
-                        // Suavizado extra (triple pasada de media móvil ponderada con ventana amplia) para una curva muy limpia
                         function triangularSmoothPass(arr, radiusDivisor, minR, maxR) {
                             const r = Math.min(maxR, Math.max(minR, Math.floor(arr.length / radiusDivisor)));
                             return arr.map((_, idx) => {
