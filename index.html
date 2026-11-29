@@ -16,6 +16,31 @@
 
     <!-- Google Maps API Oficial (cargada en tiempo de ejecución desde localStorage o ?maps_key=) -->
     <script>
+        window.__teamtrackerMapsReady = false;
+        window.__teamtrackerMapsListeners = [];
+        window.onTeamTrackerMapsLoaded = function() {
+            window.__teamtrackerMapsReady = true;
+            const list = window.__teamtrackerMapsListeners.splice(0, window.__teamtrackerMapsListeners.length);
+            list.forEach(fn => {
+                try { fn(); } catch (err) {}
+            });
+        };
+        window.__teamtrackerMapsAuthFailed = false;
+        window.gm_authFailure = function() {
+            window.__teamtrackerMapsAuthFailed = true;
+            const detailMapEl = document.getElementById('googleDetailMap');
+            if (detailMapEl && typeof window.__renderLastDetailRouteFallback === 'function') {
+                window.__renderLastDetailRouteFallback(true);
+            }
+        };
+        window.whenTeamTrackerMapsReady = function(cb) {
+            if (window.google && window.google.maps && !window.__teamtrackerMapsAuthFailed) {
+                cb();
+                return;
+            }
+            window.__teamtrackerMapsListeners.push(cb);
+        };
+
         (function() {
             const MAPS_STORAGE_KEY = 'teamtracker_maps_key';
             let savedKey = '';
@@ -36,7 +61,7 @@
 
             if (savedKey) {
                 const script = document.createElement('script');
-                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry`;
+                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onTeamTrackerMapsLoaded`;
                 script.async = true;
                 script.defer = true;
                 document.head.appendChild(script);
@@ -1088,7 +1113,7 @@
 
             feed.innerHTML = html;
 
-            setTimeout(() => {
+            const drawThumbnails = () => {
                 filtered.forEach((act, index) => {
                     const container = document.getElementById(`thumb-map-${index}`);
                     if (!container) return;
@@ -1139,6 +1164,13 @@
                         container.innerHTML = `<div class="p-4 text-center text-slate-500">Ruta de ${act.distance} km</div>`;
                     }
                 });
+            };
+
+            setTimeout(() => {
+                drawThumbnails();
+                if ((!window.google || !google.maps) && typeof window.whenTeamTrackerMapsReady === 'function') {
+                    window.whenTeamTrackerMapsReady(drawThumbnails);
+                }
             }, 100);
         }
 
@@ -1197,42 +1229,116 @@
             setTimeout(async () => {
                 const mapContainer = document.getElementById('googleDetailMap');
 
-                if (!window.google || !google.maps) {
-                    mapContainer.innerHTML = `<div class="p-6 text-center text-slate-400">Cuota diaria de Google Maps alcanzada. Límite restaurado en 24h.</div>`;
+                const extractRouteCoords = () => {
+                    let coordsOut = [];
+                    if (act.route_polyline && window.google && google.maps && google.maps.geometry) {
+                        try {
+                            const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
+                            coordsOut = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
+                        } catch(e) {}
+                    }
+                    if (coordsOut.length === 0 && act.coords && Array.isArray(act.coords) && act.coords.length > 0) {
+                        coordsOut = act.coords.map(pt => {
+                            if (typeof pt === 'object' && pt.lat !== undefined && pt.lng !== undefined) {
+                                return { lat: Number(pt.lat), lng: Number(pt.lng) };
+                            }
+                            if (Array.isArray(pt) && pt.length >= 2) {
+                                return { lat: Number(pt[0]), lng: Number(pt[1]) };
+                            }
+                            return null;
+                        }).filter(pt => pt && !isNaN(pt.lat) && !isNaN(pt.lng));
+                    }
+                    if (coordsOut.length === 0) {
+                        coordsOut = [
+                            {lat: 37.5488, lng: -5.8715},
+                            {lat: 37.5600, lng: -5.8550},
+                            {lat: 37.5800, lng: -5.8300},
+                            {lat: 37.5500, lng: -5.8100},
+                            {lat: 37.5300, lng: -5.8450},
+                            {lat: 37.5488, lng: -5.8715}
+                        ];
+                    }
+                    return coordsOut;
+                };
+
+                const renderRouteFallbackCanvas = (isAuthOrQuotaIssue) => {
+                    const coords = extractRouteCoords();
+                    const hasSavedKey = (() => {
+                        try { return Boolean((localStorage.getItem('teamtracker_maps_key') || '').trim()); }
+                        catch (e) { return false; }
+                    })();
+                    const reasonText = isAuthOrQuotaIssue
+                        ? 'Google Maps rechazó la clave o alcanzó su cuota en este dominio.'
+                        : (hasSavedKey
+                            ? 'Cargando o esperando respuesta de Google Maps...'
+                            : 'No hay clave de Google Maps configurada en este navegador (usa ?maps_key=TU_CLAVE o setTeamTrackerMapsKey("TU_CLAVE")).');
+
+                    mapContainer.innerHTML = `
+                        <div class="w-full h-full flex flex-col items-center justify-center p-6 bg-slate-950 relative">
+                            <canvas id="detailRouteFallbackCanvas" class="w-full max-w-4xl h-[440px] rounded-xl border border-slate-800 bg-[#0b1120]"></canvas>
+                            <p class="mt-3 text-xs text-slate-400 text-center max-w-2xl">${reasonText}</p>
+                        </div>
+                    `;
+                    const canvas = document.getElementById('detailRouteFallbackCanvas');
+                    if (!canvas || coords.length < 2) return;
+                    const rect = canvas.getBoundingClientRect();
+                    canvas.width = Math.max(400, Math.floor(rect.width || 800));
+                    canvas.height = Math.max(260, Math.floor(rect.height || 440));
+                    const g = canvas.getContext('2d');
+                    g.clearRect(0, 0, canvas.width, canvas.height);
+
+                    const lats = coords.map(c => c.lat);
+                    const lngs = coords.map(c => c.lng);
+                    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+                    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+                    const pad = 42;
+                    const spanLat = Math.max(maxLat - minLat, 0.0005);
+                    const spanLng = Math.max(maxLng - minLng, 0.0005);
+                    const scale = Math.min((canvas.width - pad * 2) / spanLng, (canvas.height - pad * 2) / spanLat);
+                    const drawW = spanLng * scale;
+                    const drawH = spanLat * scale;
+                    const offX = (canvas.width - drawW) / 2;
+                    const offY = (canvas.height - drawH) / 2;
+
+                    const toXY = (pt) => ({
+                        x: offX + (pt.lng - minLng) * scale,
+                        y: offY + drawH - (pt.lat - minLat) * scale
+                    });
+
+                    g.beginPath();
+                    coords.forEach((pt, idx) => {
+                        const xy = toXY(pt);
+                        if (idx === 0) g.moveTo(xy.x, xy.y);
+                        else g.lineTo(xy.x, xy.y);
+                    });
+                    g.strokeStyle = '#84cc16';
+                    g.lineWidth = 4;
+                    g.lineJoin = 'round';
+                    g.lineCap = 'round';
+                    g.stroke();
+
+                    const startXY = toXY(coords[0]);
+                    const endXY = toXY(coords[coords.length - 1]);
+                    g.fillStyle = '#10b981';
+                    g.beginPath(); g.arc(startXY.x, startXY.y, 6, 0, Math.PI * 2); g.fill();
+                    g.fillStyle = '#f97316';
+                    g.beginPath(); g.arc(endXY.x, endXY.y, 6, 0, Math.PI * 2); g.fill();
+                };
+
+                window.__renderLastDetailRouteFallback = renderRouteFallbackCanvas;
+
+                if (!window.google || !google.maps || window.__teamtrackerMapsAuthFailed) {
+                    renderRouteFallbackCanvas(Boolean(window.__teamtrackerMapsAuthFailed));
+                    if (!window.__teamtrackerMapsAuthFailed && typeof window.whenTeamTrackerMapsReady === 'function') {
+                        window.whenTeamTrackerMapsReady(() => {
+                            if (document.getElementById('routeDetailPage') && !document.getElementById('routeDetailPage').classList.contains('hidden')) {
+                                openRouteDetailPageById(act.id);
+                            }
+                        });
+                    }
                 } else {
                     try {
-                        let routeCoords = [];
-
-                        if (act.route_polyline && google.maps.geometry) {
-                            try {
-                                const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
-                                routeCoords = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
-                            } catch(e) {}
-                        }
-
-                        if (routeCoords.length === 0 && act.coords && Array.isArray(act.coords) && act.coords.length > 0) {
-                            routeCoords = act.coords.map(pt => {
-                                if (typeof pt === 'object' && pt.lat !== undefined && pt.lng !== undefined) {
-                                    return { lat: Number(pt.lat), lng: Number(pt.lng) };
-                                }
-                                if (Array.isArray(pt) && pt.length >= 2) {
-                                    return { lat: Number(pt[0]), lng: Number(pt[1]) };
-                                }
-                                return null;
-                            }).filter(pt => pt !== null);
-                        }
-
-                        if (routeCoords.length === 0) {
-                            routeCoords = [
-                                {lat: 37.5488, lng: -5.8715},
-                                {lat: 37.5600, lng: -5.8550},
-                                {lat: 37.5800, lng: -5.8300},
-                                {lat: 37.5500, lng: -5.8100},
-                                {lat: 37.5300, lng: -5.8450},
-                                {lat: 37.5488, lng: -5.8715}
-                            ];
-                        }
-
+                        const routeCoords = extractRouteCoords();
                         const mapOptions = {
                             zoom: 13,
                             center: routeCoords[0],
@@ -1259,7 +1365,7 @@
                         routeCoords.forEach(coord => bounds.extend(coord));
                         googleMapInstance.fitBounds(bounds);
                     } catch(e) {
-                        mapContainer.innerHTML = `<div class="p-6 text-center text-slate-400">Cuota diaria de Google Maps alcanzada. Límite restaurado en 24h.</div>`;
+                        renderRouteFallbackCanvas(true);
                     }
                 }
 
