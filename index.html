@@ -42,6 +42,10 @@
                 document.head.appendChild(script);
             }
         })();
+
+        document.addEventListener('DOMContentLoaded', () => {
+            syncAllAvatarsAcrossUI();
+        });
     </script>
 
     <!-- Iconos FontAwesome -->
@@ -265,25 +269,25 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
                     <img id="avatar-francisco" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-lime-400/80 mb-3 shadow-md">
-                    <button onclick="openAvatarModal('Francisco López', 'avatar-francisco')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-lime-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <button data-avatar-owner="Francisco López" onclick="openAvatarModal('Francisco López', 'avatar-francisco')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-lime-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Francisco López"><i class="fa-solid fa-camera"></i></button>
                     <h4 class="font-bold text-slate-100 text-base">Francisco López</h4>
                     <span class="text-[11px] bg-lime-500/10 text-lime-400 px-3 py-1 rounded-full font-semibold border border-lime-500/20 mt-2">Carretera / Admin</span>
                 </div>
                 <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
                     <img id="avatar-ana" src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-cyan-400/80 mb-3 shadow-md">
-                    <button onclick="openAvatarModal('Ana María Gil', 'avatar-ana')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-cyan-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <button data-avatar-owner="Ana María Gil" onclick="openAvatarModal('Ana María Gil', 'avatar-ana')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-cyan-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Ana María Gil"><i class="fa-solid fa-camera"></i></button>
                     <h4 class="font-bold text-slate-100 text-base">Ana María Gil</h4>
                     <span class="text-[11px] bg-cyan-500/10 text-cyan-400 px-3 py-1 rounded-full font-semibold border border-cyan-500/20 mt-2">MTB & Gravel</span>
                 </div>
                 <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
                     <img id="avatar-marina" src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-orange-400/80 mb-3 shadow-md">
-                    <button onclick="openAvatarModal('Marina López', 'avatar-marina')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-orange-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <button data-avatar-owner="Marina López" onclick="openAvatarModal('Marina López', 'avatar-marina')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-orange-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Marina López"><i class="fa-solid fa-camera"></i></button>
                     <h4 class="font-bold text-slate-100 text-base">Marina López</h4>
                     <span class="text-[11px] bg-orange-500/10 text-orange-400 px-3 py-1 rounded-full font-semibold border border-orange-500/20 mt-2">Sprint & Urbana</span>
                 </div>
                 <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
                     <img id="avatar-philipp" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-purple-400/80 mb-3 shadow-md">
-                    <button onclick="openAvatarModal('Philipp Singer', 'avatar-philipp')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-purple-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <button data-avatar-owner="Philipp Singer" onclick="openAvatarModal('Philipp Singer', 'avatar-philipp')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-purple-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Philipp Singer"><i class="fa-solid fa-camera"></i></button>
                     <h4 class="font-bold text-slate-100 text-base">Philipp Singer</h4>
                     <span class="text-[11px] bg-purple-500/10 text-purple-400 px-3 py-1 rounded-full font-semibold border border-purple-500/20 mt-2">Enduro & Ruta</span>
                 </div>
@@ -299,13 +303,25 @@
                 <h3 id="avatarModalTitle" class="text-base font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar</h3>
                 <button onclick="closeAvatarModal()" class="text-slate-400 hover:text-slate-100"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
-            <div class="space-y-3 text-xs">
-                <label class="block text-slate-400 font-semibold">Enlace web de la nueva imagen:</label>
-                <input type="text" id="newAvatarUrlInput" placeholder="https://..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-lime-400">
+            <div class="space-y-4 text-xs">
+                <div class="space-y-2">
+                    <label class="block text-slate-400 font-semibold">Enlace web de la nueva imagen:</label>
+                    <input type="text" id="newAvatarUrlInput" placeholder="https://..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-lime-400">
+                </div>
+                <div class="space-y-2 pt-1 border-t border-slate-800/80">
+                    <label class="block text-slate-400 font-semibold">O elegir foto desde el dispositivo:</label>
+                    <input type="file" id="newAvatarFileInput" accept="image/*" onchange="handleAvatarFileChange(this)" class="block w-full text-slate-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-lime-400 hover:file:bg-slate-700 cursor-pointer">
+                    <p id="avatarFileStatus" class="text-[11px] text-slate-500">Se guarda localmente en este navegador para tu perfil activo.</p>
+                </div>
             </div>
-            <div class="flex justify-end gap-2 pt-2">
-                <button onclick="closeAvatarModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs hover:bg-slate-700">Cancelar</button>
-                <button onclick="saveNewAvatar()" class="px-5 py-2 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold text-xs shadow-lg shadow-lime-500/20">Guardar Foto</button>
+            <div class="flex items-center justify-between gap-2 pt-2">
+                <button type="button" onclick="resetCurrentAvatar()" class="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-amber-300 font-semibold text-xs border border-slate-700 transition-all">
+                    <i class="fa-solid fa-rotate-left mr-1"></i> Restablecer
+                </button>
+                <div class="flex gap-2">
+                    <button onclick="closeAvatarModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs hover:bg-slate-700">Cancelar</button>
+                    <button onclick="saveNewAvatar()" class="px-5 py-2 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold text-xs shadow-lg shadow-lime-500/20">Guardar Foto</button>
+                </div>
             </div>
         </div>
     </div>
@@ -388,13 +404,34 @@
         let visibleActivities = [];
         let profilesById = new Map();
         let currentAvatarImgId = null;
+        let currentAvatarMemberName = null;
+        const AVATAR_STORAGE_KEY = 'teamtracker_custom_avatars_v1';
 
-        const AVATARES = {
+        const AVATARES_DEFAULT = {
             'Francisco López': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80',
             'Ana María Gil': 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80',
             'Marina López': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80',
             'Philipp Singer': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
         };
+
+        function loadCustomAvatars() {
+            try {
+                const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveCustomAvatarsMap(map) {
+            try {
+                localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
+            } catch (e) {
+                console.warn('No se pudo guardar el avatar en localStorage:', e);
+            }
+        }
+
+        const AVATARES = { ...AVATARES_DEFAULT, ...loadCustomAvatars() };
 
         const KNOWN_LABELS = {
             'k2francisco@gmail.com': 'Francisco López',
@@ -427,25 +464,70 @@
             return clean;
         }
 
-        function getAvatarForAthlete(name) {
+        function resolveCanonicalMemberName(name) {
             const normalized = normalizeDisplayLabel(name);
-            if (typeof AVATARES !== 'undefined' && AVATARES[normalized]) {
-                return AVATARES[normalized];
-            }
+            if (AVATARES_DEFAULT[normalized]) return normalized;
             const lower = (normalized || '').toLowerCase();
-            if (lower.includes('francisco') || lower.includes('k2francisco')) {
-                return AVATARES['Francisco López'];
+            if (lower.includes('francisco') || lower.includes('k2francisco')) return 'Francisco López';
+            if (lower.includes('ana') || lower.includes('anagildorado')) return 'Ana María Gil';
+            if (lower.includes('marina')) return 'Marina López';
+            if (lower.includes('philipp')) return 'Philipp Singer';
+            return normalized;
+        }
+
+        function getAvatarForAthlete(name) {
+            const canonical = resolveCanonicalMemberName(name);
+            if (AVATARES[canonical]) {
+                return AVATARES[canonical];
             }
-            if (lower.includes('ana') || lower.includes('anagildorado')) {
-                return AVATARES['Ana María Gil'];
+            return `https://ui-avatars.com/api/?name=${encodeURIComponent(canonical || 'Atleta')}&background=1e293b&color=a3e635`;
+        }
+
+        function canEditMemberAvatar(memberName) {
+            const target = resolveCanonicalMemberName(memberName);
+            const active = resolveCanonicalMemberName(activeFilterUser);
+            if (!active || active === 'Toda la familia') return false;
+            return target.toLowerCase() === active.toLowerCase();
+        }
+
+        function syncAvatarPermissionsUI() {
+            document.querySelectorAll('[data-avatar-owner]').forEach(btn => {
+                const owner = btn.getAttribute('data-avatar-owner');
+                const allowed = canEditMemberAvatar(owner);
+                btn.disabled = !allowed;
+                btn.classList.toggle('opacity-35', !allowed);
+                btn.classList.toggle('cursor-not-allowed', !allowed);
+                btn.title = allowed
+                    ? `Cambiar tu avatar (${owner})`
+                    : 'Selecciona tu perfil en la barra superior para cambiar tu propio avatar';
+            });
+        }
+
+        function syncAllAvatarsAcrossUI() {
+            const garageMap = {
+                'avatar-francisco': 'Francisco López',
+                'avatar-ana': 'Ana María Gil',
+                'avatar-marina': 'Marina López',
+                'avatar-philipp': 'Philipp Singer'
+            };
+            Object.entries(garageMap).forEach(([imgId, member]) => {
+                const imgEl = document.getElementById(imgId);
+                if (imgEl) imgEl.src = getAvatarForAthlete(member);
+            });
+
+            const activeNameEl = document.getElementById('activeUserName');
+            const activeAvatarEl = document.getElementById('activeAvatar');
+            if (activeNameEl && activeAvatarEl) {
+                const currentLabel = activeNameEl.textContent.trim();
+                if (currentLabel && currentLabel !== 'Toda la familia') {
+                    activeAvatarEl.src = getAvatarForAthlete(currentLabel);
+                }
             }
-            if (lower.includes('marina')) {
-                return AVATARES['Marina López'];
-            }
-            if (lower.includes('philipp')) {
-                return AVATARES['Philipp Singer'];
-            }
-            return `https://ui-avatars.com/api/?name=${encodeURIComponent(normalized || 'Atleta')}&background=1e293b&color=a3e635`;
+
+            if (typeof renderUserDropdown === 'function') renderUserDropdown();
+            if (typeof renderRealRanking === 'function') renderRealRanking();
+            if (typeof renderFilteredFeed === 'function') renderFilteredFeed();
+            syncAvatarPermissionsUI();
         }
 
         function formatSecondsToHM(totalSecs) {
@@ -951,6 +1033,7 @@
             document.getElementById('activeUserName').textContent = userName;
             document.getElementById('activeAvatar').src = avatarUrl || getAvatarForAthlete(userName);
             document.getElementById('userDropdown').classList.add('hidden');
+            syncAvatarPermissionsUI();
             renderFilteredFeed();
             updateKpis();
         }
@@ -1454,21 +1537,115 @@
         function closeRouteDetailPage() { document.getElementById('routeDetailPage').classList.add('hidden'); }
 
         function openAvatarModal(memberName, imgId) {
+            const canonicalMember = resolveCanonicalMemberName(memberName);
+            if (!canEditMemberAvatar(canonicalMember)) {
+                showToast('Solo cada miembro puede cambiar su propio avatar (selecciona tu perfil arriba).');
+                return;
+            }
             currentAvatarImgId = imgId;
-            document.getElementById('avatarModalTitle').innerHTML = `<i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar de ${memberName}`;
-            document.getElementById('newAvatarUrlInput').value = document.getElementById(imgId).src;
+            currentAvatarMemberName = canonicalMember;
+
+            const fileInput = document.getElementById('newAvatarFileInput');
+            const statusEl = document.getElementById('avatarFileStatus');
+            if (fileInput) fileInput.value = '';
+            if (statusEl) statusEl.textContent = 'Se guarda localmente en este navegador para tu perfil activo.';
+
+            const currentSrc = getAvatarForAthlete(canonicalMember);
+            document.getElementById('avatarModalTitle').innerHTML = `<i class="fa-solid fa-camera text-lime-400"></i> Cambiar Mi Avatar (${canonicalMember})`;
+            document.getElementById('newAvatarUrlInput').value = currentSrc.startsWith('data:image/') ? '' : currentSrc;
             document.getElementById('avatarModal').classList.remove('hidden');
         }
 
-        function closeAvatarModal() { document.getElementById('avatarModal').classList.add('hidden'); }
+        function handleAvatarFileChange(input) {
+            const file = input?.files?.[0];
+            const statusEl = document.getElementById('avatarFileStatus');
+            if (!file) return;
+
+            if (!file.type.startsWith('image/')) {
+                if (statusEl) statusEl.textContent = 'Selecciona un archivo de imagen válido.';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    const maxSize = 256;
+                    let width = img.width;
+                    let height = img.height;
+                    if (width > height && width > maxSize) {
+                        height = Math.round((height * maxSize) / width);
+                        width = maxSize;
+                    } else if (height > maxSize) {
+                        width = Math.round((width * maxSize) / height);
+                        height = maxSize;
+                    }
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                    document.getElementById('newAvatarUrlInput').value = dataUrl;
+                    if (statusEl) statusEl.textContent = `Foto lista (${file.name}) para guardar en tu perfil.`;
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function closeAvatarModal() {
+            currentAvatarImgId = null;
+            currentAvatarMemberName = null;
+            document.getElementById('avatarModal').classList.add('hidden');
+        }
 
         function saveNewAvatar() {
             const newUrl = document.getElementById('newAvatarUrlInput').value.trim();
-            if (newUrl && currentAvatarImgId) {
-                document.getElementById(currentAvatarImgId).src = newUrl;
+            if (!newUrl || !currentAvatarMemberName) return;
+            if (!canEditMemberAvatar(currentAvatarMemberName)) {
+                showToast('Solo puedes modificar tu propio avatar.');
                 closeAvatarModal();
-                showToast('¡Avatar actualizado con éxito!');
+                return;
             }
+
+            AVATARES[currentAvatarMemberName] = newUrl;
+            const savedMap = loadCustomAvatars();
+            savedMap[currentAvatarMemberName] = newUrl;
+            saveCustomAvatarsMap(savedMap);
+
+            if (currentAvatarImgId && document.getElementById(currentAvatarImgId)) {
+                document.getElementById(currentAvatarImgId).src = newUrl;
+            }
+
+            syncAllAvatarsAcrossUI();
+            closeAvatarModal();
+            showToast(`Avatar de ${currentAvatarMemberName} actualizado y guardado.`);
+        }
+
+        function resetCurrentAvatar() {
+            if (!currentAvatarMemberName) return;
+            if (!canEditMemberAvatar(currentAvatarMemberName)) {
+                showToast('Solo puedes restablecer tu propio avatar.');
+                closeAvatarModal();
+                return;
+            }
+
+            const savedMap = loadCustomAvatars();
+            delete savedMap[currentAvatarMemberName];
+            saveCustomAvatarsMap(savedMap);
+
+            if (AVATARES_DEFAULT[currentAvatarMemberName]) {
+                AVATARES[currentAvatarMemberName] = AVATARES_DEFAULT[currentAvatarMemberName];
+            } else {
+                delete AVATARES[currentAvatarMemberName];
+            }
+
+            syncAllAvatarsAcrossUI();
+            closeAvatarModal();
+            showToast(`Avatar de ${currentAvatarMemberName} restablecido por defecto.`);
         }
 
         function verifyPin() {
