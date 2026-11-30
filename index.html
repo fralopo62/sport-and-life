@@ -232,17 +232,26 @@
                 <!-- Columna Lateral (Derecha) -->
                 <div class="space-y-6">
 
-                    <!-- BOTÓN CARGAR RUTA COMPACTO -->
-                    <div class="bg-slate-900 border border-slate-800 hover:border-lime-500/50 p-4 rounded-2xl transition-all shadow-xl group cursor-pointer relative" onclick="triggerFileUpload()">
+                    <!-- BOTÓN CARGAR RUTA COMPACTO CON IDENTIDAD DE DISPOSITIVO -->
+                    <div class="bg-slate-900 border border-slate-800 hover:border-lime-500/50 p-4 rounded-2xl transition-all shadow-xl space-y-3">
                         <input type="file" id="gpxFileInput" accept=".gpx,.fit" class="hidden" onchange="uploadRouteToSupabase(this)">
-                        <div class="flex items-center space-x-3.5">
-                            <div class="w-11 h-11 rounded-xl bg-lime-500/10 text-lime-400 flex items-center justify-center border border-lime-500/20 group-hover:bg-lime-500 group-hover:text-slate-950 transition-all">
+                        <div class="flex items-center space-x-3.5 cursor-pointer group" onclick="triggerFileUpload()">
+                            <div class="w-11 h-11 rounded-xl bg-lime-500/10 text-lime-400 flex items-center justify-center border border-lime-500/20 group-hover:bg-lime-500 group-hover:text-slate-950 transition-all shrink-0">
                                 <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
                             </div>
                             <div>
                                 <h4 class="font-bold text-slate-100 text-sm">Cargar Ruta (.GPX / .FIT)</h4>
                                 <p class="text-[11px] text-slate-400">Procesar e importar GPS a la app</p>
                             </div>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]" onclick="event.stopPropagation()">
+                            <label for="deviceUploadOwnerSelect" class="text-slate-400 font-medium shrink-0">Subir en este móvil como:</label>
+                            <select id="deviceUploadOwnerSelect" onchange="setDeviceUploadOwner(this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-lime-400 font-semibold focus:outline-none focus:border-lime-400 truncate max-w-[165px]">
+                                <option value="Francisco López">Francisco López</option>
+                                <option value="Ana María Gil">Ana María Gil</option>
+                                <option value="Marina López">Marina López</option>
+                                <option value="Philipp Singer">Philipp Singer</option>
+                            </select>
                         </div>
                     </div>
 
@@ -550,6 +559,7 @@
             if (typeof renderActiveAthletesDropdown === 'function') renderActiveAthletesDropdown();
             if (typeof renderRealRanking === 'function') renderRealRanking();
             if (typeof renderFilteredFeed === 'function') renderFilteredFeed();
+            syncDeviceUploadOwnerUI();
             syncAvatarPermissionsUI();
         }
 
@@ -584,6 +594,7 @@
         }
 
         window.addEventListener('DOMContentLoaded', () => {
+            syncDeviceUploadOwnerUI();
             syncAllAvatarsAcrossUI();
             if(sessionStorage.getItem('teamtracker_unlocked') === 'true') {
                 document.getElementById('pinLockScreen').classList.add('hidden');
@@ -948,12 +959,66 @@
             return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
         }
 
-        function getActiveUserIdForUpload() {
-            if (activeFilterUser === 'Toda la familia') {
-                return fetchedActivities[0]?.userId || null;
+        const DEVICE_OWNER_STORAGE_KEY = 'teamtracker_device_owner';
+
+        function getDeviceUploadOwner() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const urlUser = (params.get('usuario') || params.get('user') || '').trim();
+                if (urlUser) {
+                    const canonicalUrlUser = resolveCanonicalMemberName(urlUser);
+                    if (canonicalUrlUser) {
+                        localStorage.setItem(DEVICE_OWNER_STORAGE_KEY, canonicalUrlUser);
+                        return canonicalUrlUser;
+                    }
+                }
+                const saved = (localStorage.getItem(DEVICE_OWNER_STORAGE_KEY) || '').trim();
+                if (saved) {
+                    const canonicalSaved = resolveCanonicalMemberName(saved);
+                    if (canonicalSaved) return canonicalSaved;
+                }
+            } catch (e) {}
+            return 'Francisco López';
+        }
+
+        function setDeviceUploadOwner(memberName) {
+            const canonical = resolveCanonicalMemberName(memberName) || 'Francisco López';
+            try {
+                localStorage.setItem(DEVICE_OWNER_STORAGE_KEY, canonical);
+            } catch (e) {}
+            syncDeviceUploadOwnerUI();
+            showToast(`Identidad de subida fijada en este dispositivo: ${canonical}`);
+        }
+
+        function syncDeviceUploadOwnerUI() {
+            const owner = getDeviceUploadOwner();
+            const selectEl = document.getElementById('deviceUploadOwnerSelect');
+            if (selectEl) {
+                const options = Array.from(selectEl.options).map(o => o.value);
+                if (!options.includes(owner)) {
+                    const opt = document.createElement('option');
+                    opt.value = owner;
+                    opt.textContent = owner;
+                    selectEl.appendChild(opt);
+                }
+                selectEl.value = owner;
             }
-            const match = fetchedActivities.find(a => a.owner.toLowerCase() === activeFilterUser.toLowerCase());
-            return match?.userId || null;
+        }
+
+        function findUserIdByCanonicalName(memberName) {
+            const canonical = resolveCanonicalMemberName(memberName);
+            const actMatch = fetchedActivities.find(a => resolveCanonicalMemberName(a.owner) === canonical && a.userId);
+            if (actMatch?.userId) return actMatch.userId;
+            for (const [uid, prof] of profilesById.entries()) {
+                const byIdLabel = resolveNameByUserId(uid);
+                const profCanonical = resolveCanonicalMemberName(byIdLabel || prof.displayName || '');
+                if (profCanonical === canonical) return uid;
+            }
+            return null;
+        }
+
+        function getActiveUserIdForUpload() {
+            return findUserIdByCanonicalName(getDeviceUploadOwner());
         }
 
 
@@ -1266,7 +1331,7 @@
                 totalSeconds,
                 avgSpeed,
                 maxSpeed,
-               temperature: typeof lastTemp === 'number' ? lastTemp : '--'
+                temperature: typeof lastTemp === 'number' ? lastTemp : '--'
             };
         }
 
@@ -1292,7 +1357,7 @@
             });
         }
 
-async function uploadRouteToSupabase(input) {
+        async function uploadRouteToSupabase(input) {
             if (isUploadingRoute) {
                 showToast('Ya se está procesando una ruta, espera un momento...');
                 return;
@@ -1330,9 +1395,7 @@ async function uploadRouteToSupabase(input) {
                         return;
                     }
 
-                    const targetOwner = activeFilterUser === 'Toda la familia'
-                        ? (fetchedActivities[0]?.owner || 'Francisco López')
-                        : activeFilterUser;
+                    const targetOwner = getDeviceUploadOwner();
                     const targetUserId = getActiveUserIdForUpload();
 
                     let encodedPolyline = null;
