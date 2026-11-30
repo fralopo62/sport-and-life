@@ -955,13 +955,331 @@
             return match?.userId || null;
         }
 
+
+        function parseFIT(arrayBuffer) {
+            const view = new DataView(arrayBuffer);
+            if (view.byteLength < 12) {
+                throw new Error('Archivo FIT demasiado corto');
+            }
+
+            const headerSize = view.getUint8(0);
+            const dataSize = view.getUint32(4, true);
+            const sig = String.fromCharCode(
+                view.getUint8(8),
+                view.getUint8(9),
+                view.getUint8(10),
+                view.getUint8(11)
+            );
+            if (sig !== '.FIT') {
+                throw new Error('Cabecera .FIT no válida');
+            }
+
+            const FIT_EPOCH_MS = Date.UTC(1989, 11, 31, 0, 0, 0);
+            const SEMICIRCLES_TO_DEG = 180 / Math.pow(2, 31);
+
+            const baseTypes = {
+                0x00: { kind: 'enum', size: 1, invalid: 0xFF },
+                0x01: { kind: 'sint8', size: 1, invalid: 0x7F },
+                0x02: { kind: 'uint8', size: 1, invalid: 0xFF },
+                0x83: { kind: 'sint16', size: 2, invalid: 0x7FFF },
+                0x84: { kind: 'uint16', size: 2, invalid: 0xFFFF },
+                0x85: { kind: 'sint32', size: 4, invalid: 0x7FFFFFFF },
+                0x86: { kind: 'uint32', size: 4, invalid: 0xFFFFFFFF },
+                0x07: { kind: 'string', size: 1, invalid: 0x00 },
+                0x88: { kind: 'float32', size: 4, invalid: null },
+                0x89: { kind: 'float64', size: 8, invalid: null },
+                0x0A: { kind: 'uint8z', size: 1, invalid: 0x00 },
+                0x8B: { kind: 'uint16z', size: 2, invalid: 0x0000 },
+                0x8C: { kind: 'uint32z', size: 4, invalid: 0x00000000 },
+                0x0D: { kind: 'byte', size: 1, invalid: 0xFF },
+                0x8E: { kind: 'sint64', size: 8, invalid: null },
+                0x8F: { kind: 'uint64', size: 8, invalid: null },
+                0x90: { kind: 'uint64z', size: 8, invalid: null }
+            };
+
+            function readFieldValue(dv, offset, size, baseType, littleEndian) {
+                const bt = baseTypes[baseType] || { kind: 'uint8', size: 1, invalid: 0xFF };
+                if (bt.kind === 'string') {
+                    let out = '';
+                    for (let i = 0; i < size; i++) {
+                        const c = dv.getUint8(offset + i);
+                        if (c === 0) break;
+                        out += String.fromCharCode(c);
+                    }
+                    return out.trim();
+                }
+                if (bt.kind === 'uint8' || bt.kind === 'enum' || bt.kind === 'uint8z' || bt.kind === 'byte') {
+                    if (size === 1) {
+                        const v = dv.getUint8(offset);
+                        return v === bt.invalid ? null : v;
+                    }
+                    const arr = [];
+                    for (let i = 0; i < size; i++) arr.push(dv.getUint8(offset + i));
+                    return arr;
+                }
+                if (bt.kind === 'sint8') {
+                    const v = dv.getInt8(offset);
+                    return v === bt.invalid ? null : v;
+                }
+                if (bt.kind === 'uint16' || bt.kind === 'uint16z') {
+                    if (size >= 2) {
+                        const v = dv.getUint16(offset, littleEndian);
+                        return v === bt.invalid ? null : v;
+                    }
+                    return dv.getUint8(offset);
+                }
+                if (bt.kind === 'sint16') {
+                    if (size >= 2) {
+                        const v = dv.getInt16(offset, littleEndian);
+                        return v === bt.invalid ? null : v;
+                    }
+                    return dv.getInt8(offset);
+                }
+                if (bt.kind === 'uint32' || bt.kind === 'uint32z') {
+                    if (size >= 4) {
+                        const v = dv.getUint32(offset, littleEndian);
+                        return v === bt.invalid ? null : v;
+                    }
+                    return dv.getUint8(offset);
+                }
+                if (bt.kind === 'sint32') {
+                    if (size >= 4) {
+                        const v = dv.getInt32(offset, littleEndian);
+                        return v === bt.invalid ? null : v;
+                    }
+                    return dv.getInt8(offset);
+                }
+                if (bt.kind === 'float32' && size >= 4) {
+                    const v = dv.getFloat32(offset, littleEndian);
+                    return Number.isFinite(v) ? v : null;
+                }
+                if (bt.kind === 'float64' && size >= 8) {
+                    const v = dv.getFloat64(offset, littleEndian);
+                    return Number.isFinite(v) ? v : null;
+                }
+                return null;
+            }
+
+            const endOffset = Math.min(view.byteLength, headerSize + dataSize);
+            let offset = headerSize;
+            const definitions = {};
+            let lastTimestampSec = null;
+
+            const coords = [];
+            const altitudes = [];
+            const timestamps = [];
+            let sessionSummary = null;
+
+            let calcDistKm = 0;
+            let calcElevGain = 0;
+            let calcMovingSec = 0;
+            let calcMaxSpeedKmh = 0;
+            let lastAlt = null;
+            let lastTemp = null;
+
+            while (offset < endOffset) {
+                const hdr = view.getUint8(offset);
+                offset += 1;
+
+                let isDefinition = false;
+                let hasDevFields = false;
+                let localType = 0;
+
+                if ((hdr & 0x80) !== 0) {
+                    localType = (hdr >> 5) & 0x03;
+                    const timeOffset = hdr & 0x1F;
+                    if (lastTimestampSec !== null) {
+                        lastTimestampSec += ((timeOffset - (lastTimestampSec & 0x1F)) & 0x1F);
+                    }
+                } else {
+                    isDefinition = (hdr & 0x40) !== 0;
+                    hasDevFields = (hdr & 0x20) !== 0;
+                    localType = hdr & 0x0F;
+                }
+
+                if (isDefinition) {
+                    if (offset + 5 > endOffset) break;
+                    offset += 1; // reserved
+                    const arch = view.getUint8(offset);
+                    offset += 1;
+                    const littleEndian = arch === 0;
+                    const globalMsgNum = view.getUint16(offset, littleEndian);
+                    offset += 2;
+                    const numFields = view.getUint8(offset);
+                    offset += 1;
+
+                    const fields = [];
+                    for (let i = 0; i < numFields; i++) {
+                        if (offset + 3 > endOffset) break;
+                        const fieldDefNum = view.getUint8(offset);
+                        const size = view.getUint8(offset + 1);
+                        const baseType = view.getUint8(offset + 2);
+                        offset += 3;
+                        fields.push({ fieldDefNum, size, baseType });
+                    }
+
+                    let devTotalSize = 0;
+                    if (hasDevFields) {
+                        if (offset + 1 > endOffset) break;
+                        const numDevFields = view.getUint8(offset);
+                        offset += 1;
+                        for (let d = 0; d < numDevFields; d++) {
+                            if (offset + 3 > endOffset) break;
+                            const devSize = view.getUint8(offset + 1);
+                            offset += 3;
+                            devTotalSize += devSize;
+                        }
+                    }
+
+                    definitions[localType] = {
+                        littleEndian,
+                        globalMsgNum,
+                        fields,
+                        devTotalSize
+                    };
+                } else {
+                    const def = definitions[localType];
+                    if (!def) break;
+
+                    const recordValues = {};
+                    let cursor = offset;
+                    for (const f of def.fields) {
+                        if (cursor + f.size > endOffset) {
+                            cursor = endOffset;
+                            break;
+                        }
+                        recordValues[f.fieldDefNum] = readFieldValue(view, cursor, f.size, f.baseType, def.littleEndian);
+                        cursor += f.size;
+                    }
+                    offset = Math.min(endOffset, cursor + (def.devTotalSize || 0));
+
+                    if (def.globalMsgNum === 20) {
+                        // record message
+                        let tsSec = recordValues[253];
+                        if (typeof tsSec === 'number' && tsSec > 0) {
+                            lastTimestampSec = tsSec;
+                        } else if (lastTimestampSec !== null) {
+                            tsSec = lastTimestampSec;
+                        }
+
+                        const rawLat = recordValues[0];
+                        const rawLng = recordValues[1];
+                        const rawAlt = recordValues[78] !== undefined && recordValues[78] !== null ? recordValues[78] : recordValues[2];
+                        const rawSpeed = recordValues[73] !== undefined && recordValues[73] !== null ? recordValues[73] : recordValues[6];
+                        const rawTemp = recordValues[13];
+
+                        if (typeof rawTemp === 'number' && lastTemp === null) {
+                            lastTemp = rawTemp;
+                        }
+
+                        const lat = typeof rawLat === 'number' ? rawLat * SEMICIRCLES_TO_DEG : NaN;
+                        const lng = typeof rawLng === 'number' ? rawLng * SEMICIRCLES_TO_DEG : NaN;
+                        const ele = typeof rawAlt === 'number' ? (rawAlt / 5) - 500 : (lastAlt !== null ? lastAlt : 0);
+                        const tsMs = typeof tsSec === 'number' ? FIT_EPOCH_MS + tsSec * 1000 : NaN;
+
+                        if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+                            const prevPt = coords.length > 0 ? coords[coords.length - 1] : null;
+                            const prevTs = timestamps.length > 0 ? timestamps[timestamps.length - 1] : null;
+
+                            coords.push({ lat, lng });
+                            altitudes.push(Number(ele.toFixed(1)));
+                            timestamps.push(!isNaN(tsMs) ? tsMs : null);
+
+                            if (prevPt) {
+                                const segDistKm = haversineDistance(prevPt.lat, prevPt.lng, lat, lng);
+                                calcDistKm += segDistKm;
+
+                                if (lastAlt !== null && ele > lastAlt) {
+                                    calcElevGain += (ele - lastAlt);
+                                }
+
+                                let segSpeedKmh = 0;
+                                if (typeof rawSpeed === 'number' && rawSpeed > 0) {
+                                    segSpeedKmh = (rawSpeed / 1000) * 3.6;
+                                } else if (prevTs && !isNaN(tsMs) && tsMs > prevTs) {
+                                    const dtSec = (tsMs - prevTs) / 1000;
+                                    if (dtSec > 0) segSpeedKmh = segDistKm / (dtSec / 3600);
+                                }
+
+                                if (segSpeedKmh > 0.5 && segSpeedKmh < 120) {
+                                    if (prevTs && !isNaN(tsMs) && tsMs > prevTs) {
+                                        calcMovingSec += (tsMs - prevTs) / 1000;
+                                    }
+                                    if (segSpeedKmh > calcMaxSpeedKmh) {
+                                        calcMaxSpeedKmh = segSpeedKmh;
+                                    }
+                                }
+                            }
+                            lastAlt = ele;
+                        }
+                    } else if (def.globalMsgNum === 18) {
+                        // session message
+                        const startTs = typeof recordValues[2] === 'number' ? FIT_EPOCH_MS + recordValues[2] * 1000 : null;
+                        const elapsedSec = typeof recordValues[7] === 'number' ? recordValues[7] / 1000 : null;
+                        const timerSec = typeof recordValues[8] === 'number' ? recordValues[8] / 1000 : null;
+                        const distM = typeof recordValues[9] === 'number' ? recordValues[9] / 100 : null;
+                        const avgSpdRaw = recordValues[124] !== undefined && recordValues[124] !== null ? recordValues[124] : recordValues[14];
+                        const maxSpdRaw = recordValues[125] !== undefined && recordValues[125] !== null ? recordValues[125] : recordValues[15];
+                        const ascentM = typeof recordValues[22] === 'number' ? recordValues[22] : null;
+
+                        sessionSummary = {
+                            startTime: startTs ? new Date(startTs).toISOString() : null,
+                            distanceKm: typeof distM === 'number' && distM > 0 ? parseFloat((distM / 1000).toFixed(2)) : null,
+                            movingSeconds: typeof timerSec === 'number' && timerSec > 0 ? Math.round(timerSec) : null,
+                            totalSeconds: typeof elapsedSec === 'number' && elapsedSec > 0 ? Math.round(elapsedSec) : null,
+                            elevationM: typeof ascentM === 'number' && ascentM >= 0 ? Math.round(ascentM) : null,
+                            avgSpeedKmh: typeof avgSpdRaw === 'number' && avgSpdRaw > 0 ? parseFloat(((avgSpdRaw / 1000) * 3.6).toFixed(1)) : null,
+                            maxSpeedKmh: typeof maxSpdRaw === 'number' && maxSpdRaw > 0 ? parseFloat(((maxSpdRaw / 1000) * 3.6).toFixed(1)) : null
+                        };
+                    }
+                }
+            }
+
+            const validTimes = timestamps.filter(t => t !== null);
+            const fallbackTotalSec = validTimes.length >= 2
+                ? Math.max(0, Math.round((validTimes[validTimes.length - 1] - validTimes[0]) / 1000))
+                : 0;
+            const movingSeconds = sessionSummary?.movingSeconds || (Math.round(calcMovingSec) || fallbackTotalSec || 5400);
+            const totalSeconds = sessionSummary?.totalSeconds || (fallbackTotalSec || movingSeconds || 6300);
+            const distance = sessionSummary?.distanceKm || parseFloat(calcDistKm.toFixed(2));
+            const elevation = sessionSummary?.elevationM !== null && sessionSummary?.elevationM !== undefined
+                ? sessionSummary.elevationM
+                : Math.round(calcElevGain);
+            const avgSpeed = sessionSummary?.avgSpeedKmh || (movingSeconds > 0 && distance > 0
+                ? parseFloat((distance / (movingSeconds / 3600)).toFixed(1))
+                : 20.0);
+            const maxSpeed = sessionSummary?.maxSpeedKmh || (calcMaxSpeedKmh > 0
+                ? parseFloat(calcMaxSpeedKmh.toFixed(1))
+                : 38.0);
+            const startTime = sessionSummary?.startTime || (validTimes.length > 0
+                ? new Date(validTimes[0]).toISOString()
+                : new Date().toISOString());
+
+            return {
+                coords,
+                altitudes,
+                routeName: '',
+                distance,
+                elevation,
+                movingSeconds,
+                totalSeconds,
+                avgSpeed,
+                maxSpeed,
+                temperature: typeof lastTemp === 'number' ? lastTemp : '--',
+                startTime
+            };
+        }
+
         async function uploadRouteToSupabase(input) {
             const file = input.files[0];
             if (!file) return;
 
             const lowerName = file.name.toLowerCase();
-            if (lowerName.endsWith('.fit')) {
-                showToast('Los archivos .FIT requieren decodificación binaria; usa un .GPX por ahora.');
+            const isFit = lowerName.endsWith('.fit');
+            const isGpx = lowerName.endsWith('.gpx');
+
+            if (!isFit && !isGpx) {
+                showToast('Formato no soportado. Selecciona un archivo .GPX o .FIT.');
                 input.value = '';
                 return;
             }
@@ -970,11 +1288,17 @@
             const reader = new FileReader();
 
             reader.onload = async (e) => {
-                const content = e.target.result;
-                const parsed = parseGPX(content);
+                let parsed;
+                try {
+                    parsed = isFit ? parseFIT(e.target.result) : parseGPX(e.target.result);
+                } catch (err) {
+                    showToast(`Error al leer ${file.name}: ${err.message || 'formato inválido'}`);
+                    input.value = '';
+                    return;
+                }
 
                 if (!parsed.coords || parsed.coords.length === 0) {
-                    showToast('No se encontraron coordenadas GPS válidas en el GPX.');
+                    showToast(`No se encontraron coordenadas GPS válidas en el archivo ${isFit ? '.FIT' : '.GPX'}.`);
                     input.value = '';
                     return;
                 }
@@ -1000,6 +1324,10 @@
                     altitudes: parsed.altitudes
                 };
 
+                if (parsed.temperature !== undefined && parsed.temperature !== null && parsed.temperature !== '--') {
+                    newActivity.start_temperature = parsed.temperature;
+                }
+
                 if (supabaseClient) {
                     try {
                         const { error } = await supabaseClient.from('activities').insert([newActivity]);
@@ -1019,7 +1347,7 @@
                             avg_speed: newActivity.avg_speed_kmh,
                             max_speed: newActivity.max_speed_kmh,
                             max_grade: newActivity.max_grade_percentage,
-                            temperature: '--',
+                            temperature: parsed.temperature ?? '--',
                             date: new Date(newActivity.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}),
                             route_polyline: null
                         });
@@ -1042,7 +1370,7 @@
                         avg_speed: newActivity.avg_speed_kmh,
                         max_speed: newActivity.max_speed_kmh,
                         max_grade: newActivity.max_grade_percentage,
-                        temperature: '--',
+                        temperature: parsed.temperature ?? '--',
                         date: new Date(newActivity.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}),
                         route_polyline: null
                     });
@@ -1056,7 +1384,11 @@
                 input.value = '';
             };
 
-            reader.readAsText(file);
+            if (isFit) {
+                reader.readAsArrayBuffer(file);
+            } else {
+                reader.readAsText(file);
+            }
         }
 
         function filterByUser(userName, avatarUrl) {
@@ -1279,10 +1611,9 @@
                         }
                         catch (e) { return false; }
                     })();
-                    const hasWorker = Boolean(window.__teamtrackerMapsWorkerUrl);
                     const reasonText = isAuthOrQuotaIssue
                         ? 'Google Maps rechazó la clave o alcanzó su cuota en este dominio.'
-                        : ((hasSavedKey || hasWorker)
+                        : (hasSavedKey
                             ? 'Cargando o esperando respuesta de Google Maps...'
                             : 'No hay clave de Google Maps configurada en este navegador (usa ?maps_key=TU_CLAVE o setTeamTrackerMapsKey("TU_CLAVE")).');
 
