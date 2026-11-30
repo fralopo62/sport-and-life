@@ -1266,7 +1266,11 @@
                 totalSeconds,
                 avgSpeed,
                 maxSpeed,
-                temperature: typeof lastTemp === 'number' ? lastTe        let isUploadingRoute = false;
+               temperature: typeof lastTemp === 'number' ? lastTemp : '--'
+            };
+        }
+
+        let isUploadingRoute = false;
 
         function isDuplicateActivity(candidate) {
             const normTitle = (candidate.title || '').trim().toLowerCase();
@@ -1478,14 +1482,10 @@
                 showToast('No se pudo leer el archivo seleccionado.');
             };
 
-            if (isFit) {
+           if (isFit) {
                 reader.readAsArrayBuffer(file);
             } else {
                 reader.readAsText(file);
-            }
-        }
-
-             reader.readAsText(file);
             }
         }
 
