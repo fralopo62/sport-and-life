@@ -1292,7 +1292,7 @@
             });
         }
 
-        async function uploadRouteToSupabase(input) {
+async function uploadRouteToSupabase(input) {
             if (isUploadingRoute) {
                 showToast('Ya se está procesando una ruta, espera un momento...');
                 return;
@@ -1343,6 +1343,11 @@
                         }
                     } catch (polyErr) {}
 
+                    const parsedTs = parsed.startTime ? Date.parse(parsed.startTime) : NaN;
+                    const safeStartTime = (!isNaN(parsedTs) && parsedTs > 0)
+                        ? new Date(parsedTs).toISOString()
+                        : new Date().toISOString();
+
                     const maxAlt = Array.isArray(parsed.altitudes) && parsed.altitudes.length > 0
                         ? Math.round(Math.max(...parsed.altitudes.filter(v => typeof v === 'number' && !isNaN(v))))
                         : null;
@@ -1352,14 +1357,14 @@
                         athlete_name: targetOwner,
                         title: parsed.routeName || file.name.replace(/\.[^/.]+$/, ""),
                         sport: 'Ciclismo',
-                        distance_km: parsed.distance,
-                        moving_seconds: parsed.movingSeconds,
-                        total_seconds: parsed.totalSeconds,
-                        ascent_m: parsed.elevation,
-                        avg_speed_kmh: parsed.avgSpeed,
-                        max_speed_kmh: parsed.maxSpeed,
+                        distance_km: Number.isFinite(Number(parsed.distance)) ? Number(parsed.distance) : 0,
+                        moving_seconds: Number.isFinite(Number(parsed.movingSeconds)) ? Math.round(Number(parsed.movingSeconds)) : 5400,
+                        total_seconds: Number.isFinite(Number(parsed.totalSeconds)) ? Math.round(Number(parsed.totalSeconds)) : 6300,
+                        ascent_m: Number.isFinite(Number(parsed.elevation)) ? Math.round(Number(parsed.elevation)) : 0,
+                        avg_speed_kmh: Number.isFinite(Number(parsed.avgSpeed)) ? Number(parsed.avgSpeed) : 0,
+                        max_speed_kmh: Number.isFinite(Number(parsed.maxSpeed)) ? Number(parsed.maxSpeed) : 0,
                         max_grade_percentage: calculateMaxGrade(parsed.coords, parsed.altitudes),
-                        start_time: parsed.startTime,
+                        start_time: safeStartTime,
                         route_polyline: encodedPolyline,
                         coords: parsed.coords,
                         altitudes: parsed.altitudes
@@ -1388,7 +1393,7 @@
                         max_grade_percentage: newActivity.max_grade_percentage,
                         moving_seconds: newActivity.moving_seconds,
                         total_seconds: newActivity.total_seconds,
-                        start_time: newActivity.start_time,
+                        start_time: safeStartTime,
                         athlete_name: newActivity.athlete_name
                     };
                     if (targetUserId) dbRow.user_id = targetUserId;
@@ -1398,12 +1403,14 @@
 
                     if (supabaseClient) {
                         try {
-                            const { data: existingRows, error: checkErr } = await supabaseClient
+                            let dupQuery = supabaseClient
                                 .from('activities')
                                 .select('id, title, distance_km, start_time')
-                                .eq('title', dbRow.title)
-                                .eq('start_time', dbRow.start_time)
-                                .limit(5);
+                                .eq('title', dbRow.title);
+                            if (dbRow.start_time) {
+                                dupQuery = dupQuery.eq('start_time', dbRow.start_time);
+                            }
+                            const { data: existingRows, error: checkErr } = await dupQuery.limit(5);
 
                             if (!checkErr && Array.isArray(existingRows) && existingRows.length > 0) {
                                 const alreadyInDb = existingRows.some(r =>
@@ -1416,7 +1423,14 @@
                                 }
                             }
 
-                            const { error } = await supabaseClient.from('activities').insert([dbRow]);
+                            let { error } = await supabaseClient.from('activities').insert([dbRow]);
+                            if (error && (dbRow.max_altitude_m !== undefined || dbRow.start_temperature !== undefined)) {
+                                const fallbackRow = { ...dbRow };
+                                delete fallbackRow.max_altitude_m;
+                                delete fallbackRow.start_temperature;
+                                const retry = await supabaseClient.from('activities').insert([fallbackRow]);
+                                error = retry.error;
+                            }
                             if (error) throw error;
                             showToast('¡Ruta guardada en Supabase!');
                             await loadActivitiesFromSupabase();
@@ -1482,7 +1496,7 @@
                 showToast('No se pudo leer el archivo seleccionado.');
             };
 
-           if (isFit) {
+            if (isFit) {
                 reader.readAsArrayBuffer(file);
             } else {
                 reader.readAsText(file);
