@@ -14,8 +14,9 @@
     <!-- Supabase JS Client Global CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-    <!-- Google Maps API Oficial (cargada en tiempo de ejecución desde localStorage o ?maps_key=) -->
+    <!-- Google Maps API Oficial (vía Cloudflare Worker por defecto, o localStorage / ?maps_key=) -->
     <script>
+        window.__teamtrackerMapsWorkerUrl = 'https://teamtracker-maps.k2francisco.workers.dev';
         window.__teamtrackerMapsReady = false;
         window.__teamtrackerMapsListeners = [];
         window.onTeamTrackerMapsLoaded = function() {
@@ -66,13 +67,15 @@
                 }
             }
 
+            const script = document.createElement('script');
             if (savedKey) {
-                const script = document.createElement('script');
                 script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onTeamTrackerMapsLoaded`;
-                script.async = true;
-                script.defer = true;
-                document.head.appendChild(script);
+            } else {
+                script.src = `${window.__teamtrackerMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onTeamTrackerMapsLoaded`;
             }
+            script.async = true;
+            script.defer = true;
+            document.head.appendChild(script);
         })();
     </script>
 
@@ -1276,9 +1279,10 @@
                         }
                         catch (e) { return false; }
                     })();
+                    const hasWorker = Boolean(window.__teamtrackerMapsWorkerUrl);
                     const reasonText = isAuthOrQuotaIssue
                         ? 'Google Maps rechazó la clave o alcanzó su cuota en este dominio.'
-                        : (hasSavedKey
+                        : ((hasSavedKey || hasWorker)
                             ? 'Cargando o esperando respuesta de Google Maps...'
                             : 'No hay clave de Google Maps configurada en este navegador (usa ?maps_key=TU_CLAVE o setTeamTrackerMapsKey("TU_CLAVE")).');
 
