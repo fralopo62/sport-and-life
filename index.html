@@ -434,7 +434,6 @@
         let profilesById = new Map();
         let currentAvatarImgId = null;
         let currentAvatarMemberName = null;
-        const AVATAR_STORAGE_KEY = 'teamtracker_custom_avatars_v1';
 
         const AVATARES_DEFAULT = {
             'Francisco López': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80',
@@ -443,24 +442,8 @@
             'Philipp Singer': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
         };
 
-        function loadCustomAvatars() {
-            try {
-                const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
-                return raw ? JSON.parse(raw) : {};
-            } catch (e) {
-                return {};
-            }
-        }
-
-        function saveCustomAvatarsMap(map) {
-            try {
-                localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(map));
-            } catch (e) {
-                console.warn('No se pudo guardar el avatar en localStorage:', e);
-            }
-        }
-
-        const AVATARES = { ...AVATARES_DEFAULT, ...loadCustomAvatars() };
+        const AVATARES = { ...AVATARES_DEFAULT };
+        let supabaseAvatarsByMember = {};
 
         const KNOWN_LABELS = {
             'k2francisco@gmail.com': 'Francisco López',
@@ -504,8 +487,16 @@
             return normalized;
         }
 
-        function getAvatarForAthlete(name) {
+        function getAvatarForAthlete(name, userId) {
+            const uid = (userId || '').toString().trim();
+            if (uid && profilesById && profilesById.has(uid)) {
+                const prof = profilesById.get(uid);
+                if (prof && prof.avatarUrl) return prof.avatarUrl;
+            }
             const canonical = resolveCanonicalMemberName(name);
+            if (supabaseAvatarsByMember[canonical]) {
+                return supabaseAvatarsByMember[canonical];
+            }
             if (AVATARES[canonical]) {
                 return AVATARES[canonical];
             }
@@ -623,10 +614,19 @@
                 if (!error && Array.isArray(data)) {
                     for (const p of data) {
                         if (!p?.id) continue;
-                        map.set(String(p.id), {
-                            displayName: normalizeDisplayLabel(p.display_name || ''),
-                            avatarUrl: (p.avatar_url || '').trim()
+                        const pid = String(p.id);
+                        const dName = normalizeDisplayLabel(p.display_name || '');
+                        const aUrl = (p.avatar_url || '').trim();
+                        map.set(pid, {
+                            displayName: dName,
+                            avatarUrl: aUrl
                         });
+                        const byIdLabel = resolveNameByUserId(pid);
+                        const canonical = resolveCanonicalMemberName(byIdLabel || dName);
+                        if (canonical && aUrl) {
+                            supabaseAvatarsByMember[canonical] = aUrl;
+                            AVATARES[canonical] = aUrl;
+                        }
                     }
                 }
             } catch (e) {
@@ -727,9 +727,7 @@
                     };
                 }).filter(act => act.owner.length > 0);
 
-                renderActiveAthletesDropdown();
-                renderRealRanking();
-                renderFilteredFeed();
+                syncAllAvatarsAcrossUI();
                 updateKpis();
 
             } catch(e) {
@@ -1083,7 +1081,7 @@
 
             let html = '';
             filtered.forEach((act, index) => {
-                const avatarUrl = getAvatarForAthlete(act.owner);
+                const avatarUrl = getAvatarForAthlete(act.owner, act.userId);
                 const safeId = String(act.id).replace(/'/g, "\\'");
 
                 html += `
@@ -1698,28 +1696,45 @@
             reader.readAsDataURL(file);
         }
 
-        function persistAvatarForMember(memberName, urlOrData) {
+        function findProfileIdForMember(memberName) {
+            const canonical = resolveCanonicalMemberName(memberName);
+            for (const [uid, prof] of profilesById.entries()) {
+                const byIdLabel = resolveNameByUserId(uid);
+                const profCanonical = resolveCanonicalMemberName(byIdLabel || prof.displayName || '');
+                if (profCanonical === canonical) return uid;
+            }
+            const actMatch = fetchedActivities.find(a => resolveCanonicalMemberName(a.owner) === canonical && a.userId);
+            return actMatch ? actMatch.userId : null;
+        }
+
+        async function persistAvatarForMember(memberName, urlOrData) {
             const canonical = resolveCanonicalMemberName(memberName);
             if (!canonical) return;
             AVATARES[canonical] = urlOrData;
-            const customMap = loadCustomAvatars();
-            customMap[canonical] = urlOrData;
-            saveCustomAvatarsMap(customMap);
+            supabaseAvatarsByMember[canonical] = urlOrData;
+
+            const uid = findProfileIdForMember(canonical);
+            if (uid && profilesById.has(uid)) {
+                profilesById.get(uid).avatarUrl = urlOrData;
+            }
+            if (supabaseClient && uid) {
+                try {
+                    await supabaseClient.from('profiles').update({ avatar_url: urlOrData }).eq('id', uid);
+                } catch (e) {
+                    console.warn('No se pudo actualizar avatar_url en Supabase:', e);
+                }
+            }
             syncAllAvatarsAcrossUI();
         }
 
-        function resetCurrentAvatar() {
+        async function resetCurrentAvatar() {
             if (!currentAvatarMemberName) return;
             const canonical = resolveCanonicalMemberName(currentAvatarMemberName);
-            const defaultSrc = AVATARES_DEFAULT[canonical] || getAvatarForAthlete(canonical);
-            AVATARES[canonical] = defaultSrc;
-            const customMap = loadCustomAvatars();
-            delete customMap[canonical];
-            saveCustomAvatarsMap(customMap);
-            document.getElementById('newAvatarUrlInput').value = defaultSrc;
-            syncAllAvatarsAcrossUI();
+            await loadActivitiesFromSupabase();
+            const restoredSrc = getAvatarForAthlete(canonical);
+            document.getElementById('newAvatarUrlInput').value = restoredSrc;
             closeAvatarModal();
-            showToast('Avatar restablecido por defecto.');
+            showToast('Avatar sincronizado desde Supabase.');
         }
 
         function saveNewAvatar() {
