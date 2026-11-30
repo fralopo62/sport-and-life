@@ -723,6 +723,7 @@
                         max_speed: Number(item.max_speed_kmh || item.max_speed || 0),
                         max_grade: dbGrade > 0 ? dbGrade : calculatedGrade,
                         temperature: item.start_temperature !== undefined && item.start_temperature !== null ? item.start_temperature : '--',
+                        rawStartTime: item.start_time || null,
                         date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}) : 'Hoy',
                         coords: parsedCoords,
                         route_polyline: item.route_polyline || null,
@@ -1265,13 +1266,35 @@
                 totalSeconds,
                 avgSpeed,
                 maxSpeed,
-                temperature: typeof lastTemp === 'number' ? lastTemp : '--',
-                startTime
-            };
+                temperature: typeof lastTemp === 'number' ? lastTe        let isUploadingRoute = false;
+
+        function isDuplicateActivity(candidate) {
+            const normTitle = (candidate.title || '').trim().toLowerCase();
+            const candDist = Number(candidate.distance_km || 0);
+            const candTime = candidate.start_time ? Date.parse(candidate.start_time) : NaN;
+
+            return fetchedActivities.some(existing => {
+                const sameTitle = (existing.title || '').trim().toLowerCase() === normTitle;
+                const sameDist = Math.abs(Number(existing.distance || 0) - candDist) < 0.05;
+                if (!sameTitle || !sameDist) return false;
+
+                if (!isNaN(candTime) && existing.rawStartTime) {
+                    const exTime = Date.parse(existing.rawStartTime);
+                    if (!isNaN(exTime)) {
+                        return Math.abs(exTime - candTime) < 120000;
+                    }
+                }
+                return true;
+            });
         }
 
         async function uploadRouteToSupabase(input) {
-            const file = input.files[0];
+            if (isUploadingRoute) {
+                showToast('Ya se está procesando una ruta, espera un momento...');
+                return;
+            }
+
+            const file = input && input.files ? input.files[0] : null;
             if (!file) return;
 
             const lowerName = file.name.toLowerCase();
@@ -1284,57 +1307,142 @@
                 return;
             }
 
+            isUploadingRoute = true;
             showToast(`Procesando ${file.name}...`);
             const reader = new FileReader();
 
             reader.onload = async (e) => {
-                let parsed;
                 try {
-                    parsed = isFit ? parseFIT(e.target.result) : parseGPX(e.target.result);
-                } catch (err) {
-                    showToast(`Error al leer ${file.name}: ${err.message || 'formato inválido'}`);
-                    input.value = '';
-                    return;
-                }
-
-                if (!parsed.coords || parsed.coords.length === 0) {
-                    showToast(`No se encontraron coordenadas GPS válidas en el archivo ${isFit ? '.FIT' : '.GPX'}.`);
-                    input.value = '';
-                    return;
-                }
-
-                const targetOwner = activeFilterUser === 'Toda la familia'
-                    ? (fetchedActivities[0]?.owner || 'Francisco López')
-                    : activeFilterUser;
-                const targetUserId = getActiveUserIdForUpload();
-
-                const newActivity = {
-                    user_id: targetUserId,
-                    title: parsed.routeName || file.name.replace(/\.[^/.]+$/, ""),
-                    sport: 'Ciclismo',
-                    distance_km: parsed.distance,
-                    moving_seconds: parsed.movingSeconds,
-                    total_seconds: parsed.totalSeconds,
-                    ascent_m: parsed.elevation,
-                    avg_speed_kmh: parsed.avgSpeed,
-                    max_speed_kmh: parsed.maxSpeed,
-                    max_grade_percentage: calculateMaxGrade(parsed.coords, parsed.altitudes),
-                    start_time: parsed.startTime,
-                    coords: parsed.coords,
-                    altitudes: parsed.altitudes
-                };
-
-                if (parsed.temperature !== undefined && parsed.temperature !== null && parsed.temperature !== '--') {
-                    newActivity.start_temperature = parsed.temperature;
-                }
-
-                if (supabaseClient) {
+                    let parsed;
                     try {
-                        const { error } = await supabaseClient.from('activities').insert([newActivity]);
-                        if (error) throw error;
-                        showToast('¡Ruta guardada en Supabase!');
-                        await loadActivitiesFromSupabase();
-                    } catch(err) {
+                        parsed = isFit ? parseFIT(e.target.result) : parseGPX(e.target.result);
+                    } catch (err) {
+                        showToast(`Error al leer ${file.name}: ${err.message || 'formato inválido'}`);
+                        return;
+                    }
+
+                    if (!parsed.coords || parsed.coords.length === 0) {
+                        showToast(`No se encontraron coordenadas GPS válidas en el archivo ${isFit ? '.FIT' : '.GPX'}.`);
+                        return;
+                    }
+
+                    const targetOwner = activeFilterUser === 'Toda la familia'
+                        ? (fetchedActivities[0]?.owner || 'Francisco López')
+                        : activeFilterUser;
+                    const targetUserId = getActiveUserIdForUpload();
+
+                    let encodedPolyline = null;
+                    try {
+                        if (window.google && google.maps && google.maps.geometry && google.maps.geometry.encoding && parsed.coords.length > 1) {
+                            const latLngPath = parsed.coords.map(pt => new google.maps.LatLng(Number(pt.lat), Number(pt.lng)));
+                            encodedPolyline = google.maps.geometry.encoding.encodePath(latLngPath);
+                        }
+                    } catch (polyErr) {}
+
+                    const maxAlt = Array.isArray(parsed.altitudes) && parsed.altitudes.length > 0
+                        ? Math.round(Math.max(...parsed.altitudes.filter(v => typeof v === 'number' && !isNaN(v))))
+                        : null;
+
+                    const newActivity = {
+                        user_id: targetUserId,
+                        athlete_name: targetOwner,
+                        title: parsed.routeName || file.name.replace(/\.[^/.]+$/, ""),
+                        sport: 'Ciclismo',
+                        distance_km: parsed.distance,
+                        moving_seconds: parsed.movingSeconds,
+                        total_seconds: parsed.totalSeconds,
+                        ascent_m: parsed.elevation,
+                        avg_speed_kmh: parsed.avgSpeed,
+                        max_speed_kmh: parsed.maxSpeed,
+                        max_grade_percentage: calculateMaxGrade(parsed.coords, parsed.altitudes),
+                        start_time: parsed.startTime,
+                        route_polyline: encodedPolyline,
+                        coords: parsed.coords,
+                        altitudes: parsed.altitudes
+                    };
+
+                    if (maxAlt !== null && Number.isFinite(maxAlt)) {
+                        newActivity.max_altitude_m = maxAlt;
+                    }
+
+                    if (parsed.temperature !== undefined && parsed.temperature !== null && parsed.temperature !== '--') {
+                        newActivity.start_temperature = parsed.temperature;
+                    }
+
+                    if (isDuplicateActivity(newActivity)) {
+                        showToast('Esta ruta ya existe en el muro; no se ha subido duplicada.');
+                        return;
+                    }
+
+                    const dbRow = {
+                        title: newActivity.title,
+                        sport: newActivity.sport,
+                        distance_km: newActivity.distance_km,
+                        ascent_m: newActivity.ascent_m,
+                        avg_speed_kmh: newActivity.avg_speed_kmh,
+                        max_speed_kmh: newActivity.max_speed_kmh,
+                        max_grade_percentage: newActivity.max_grade_percentage,
+                        moving_seconds: newActivity.moving_seconds,
+                        total_seconds: newActivity.total_seconds,
+                        start_time: newActivity.start_time,
+                        athlete_name: newActivity.athlete_name
+                    };
+                    if (targetUserId) dbRow.user_id = targetUserId;
+                    if (encodedPolyline) dbRow.route_polyline = encodedPolyline;
+                    if (newActivity.max_altitude_m !== undefined) dbRow.max_altitude_m = newActivity.max_altitude_m;
+                    if (newActivity.start_temperature !== undefined) dbRow.start_temperature = newActivity.start_temperature;
+
+                    if (supabaseClient) {
+                        try {
+                            const { data: existingRows, error: checkErr } = await supabaseClient
+                                .from('activities')
+                                .select('id, title, distance_km, start_time')
+                                .eq('title', dbRow.title)
+                                .eq('start_time', dbRow.start_time)
+                                .limit(5);
+
+                            if (!checkErr && Array.isArray(existingRows) && existingRows.length > 0) {
+                                const alreadyInDb = existingRows.some(r =>
+                                    Math.abs(Number(r.distance_km || 0) - Number(dbRow.distance_km || 0)) < 0.05
+                                );
+                                if (alreadyInDb) {
+                                    showToast('Esta ruta ya está guardada en Supabase; se evita duplicarla.');
+                                    await loadActivitiesFromSupabase();
+                                    return;
+                                }
+                            }
+
+                            const { error } = await supabaseClient.from('activities').insert([dbRow]);
+                            if (error) throw error;
+                            showToast('¡Ruta guardada en Supabase!');
+                            await loadActivitiesFromSupabase();
+                        } catch(err) {
+                            console.error('Error al insertar en Supabase public.activities:', err, newActivity);
+                            const errMsg = (err && (err.message || err.details || err.code)) || 'Error de permisos (RLS) o esquema en Supabase';
+                            fetchedActivities.unshift({
+                                ...newActivity,
+                                id: `local-${Date.now()}`,
+                                userId: targetUserId || '',
+                                owner: targetOwner,
+                                distance: newActivity.distance_km,
+                                duration: formatSecondsToHM(newActivity.moving_seconds),
+                                elapsed_time: formatSecondsToHM(newActivity.total_seconds),
+                                elevation: newActivity.ascent_m,
+                                avg_speed: newActivity.avg_speed_kmh,
+                                max_speed: newActivity.max_speed_kmh,
+                                max_grade: newActivity.max_grade_percentage,
+                                temperature: parsed.temperature ?? '--',
+                                rawStartTime: newActivity.start_time,
+                                date: new Date(newActivity.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}),
+                                route_polyline: null
+                            });
+                            renderActiveAthletesDropdown();
+                            renderRealRanking();
+                            renderFilteredFeed();
+                            updateKpis();
+                            showToast(`No se guardó en Supabase (${errMsg}). Solo visible en local.`);
+                        }
+                    } else {
                         fetchedActivities.unshift({
                             ...newActivity,
                             id: `local-${Date.now()}`,
@@ -1348,6 +1456,7 @@
                             max_speed: newActivity.max_speed_kmh,
                             max_grade: newActivity.max_grade_percentage,
                             temperature: parsed.temperature ?? '--',
+                            rawStartTime: newActivity.start_time,
                             date: new Date(newActivity.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}),
                             route_polyline: null
                         });
@@ -1355,39 +1464,28 @@
                         renderRealRanking();
                         renderFilteredFeed();
                         updateKpis();
-                        showToast('Guardado temporal en memoria.');
+                        showToast('Ruta cargada correctamente.');
                     }
-                } else {
-                    fetchedActivities.unshift({
-                        ...newActivity,
-                        id: `local-${Date.now()}`,
-                        userId: targetUserId || '',
-                        owner: targetOwner,
-                        distance: newActivity.distance_km,
-                        duration: formatSecondsToHM(newActivity.moving_seconds),
-                        elapsed_time: formatSecondsToHM(newActivity.total_seconds),
-                        elevation: newActivity.ascent_m,
-                        avg_speed: newActivity.avg_speed_kmh,
-                        max_speed: newActivity.max_speed_kmh,
-                        max_grade: newActivity.max_grade_percentage,
-                        temperature: parsed.temperature ?? '--',
-                        date: new Date(newActivity.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}),
-                        route_polyline: null
-                    });
-                    renderActiveAthletesDropdown();
-                    renderRealRanking();
-                    renderFilteredFeed();
-                    updateKpis();
-                    showToast('Ruta cargada correctamente.');
+                } finally {
+                    isUploadingRoute = false;
+                    if (input) input.value = '';
                 }
+            };
 
-                input.value = '';
+            reader.onerror = () => {
+                isUploadingRoute = false;
+                if (input) input.value = '';
+                showToast('No se pudo leer el archivo seleccionado.');
             };
 
             if (isFit) {
                 reader.readAsArrayBuffer(file);
             } else {
                 reader.readAsText(file);
+            }
+        }
+
+             reader.readAsText(file);
             }
         }
 
