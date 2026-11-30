@@ -244,14 +244,9 @@
                                 <p class="text-[11px] text-slate-400">Procesar e importar GPS a la app</p>
                             </div>
                         </div>
-                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]" onclick="event.stopPropagation()">
-                            <label for="deviceUploadOwnerSelect" class="text-slate-400 font-medium shrink-0">Subir en este móvil como:</label>
-                            <select id="deviceUploadOwnerSelect" onchange="setDeviceUploadOwner(this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-lime-400 font-semibold focus:outline-none focus:border-lime-400 truncate max-w-[165px]">
-                                <option value="Francisco López">Francisco López</option>
-                                <option value="Ana María Gil">Ana María Gil</option>
-                                <option value="Marina López">Marina López</option>
-                                <option value="Philipp Singer">Philipp Singer</option>
-                            </select>
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+                            <span class="text-slate-400 font-medium">Subiendo rutas como:</span>
+                            <span id="lockedUploadOwnerLabel" class="text-lime-400 font-bold">Francisco López</span>
                         </div>
                     </div>
 
@@ -959,49 +954,26 @@
             return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
         }
 
-        const DEVICE_OWNER_STORAGE_KEY = 'teamtracker_device_owner';
+        const LOCKED_UPLOAD_OWNER = 'Francisco López';
 
         function getDeviceUploadOwner() {
             try {
-                const params = new URLSearchParams(window.location.search);
-                const urlUser = (params.get('usuario') || params.get('user') || '').trim();
-                if (urlUser) {
-                    const canonicalUrlUser = resolveCanonicalMemberName(urlUser);
-                    if (canonicalUrlUser) {
-                        localStorage.setItem(DEVICE_OWNER_STORAGE_KEY, canonicalUrlUser);
-                        return canonicalUrlUser;
-                    }
-                }
-                const saved = (localStorage.getItem(DEVICE_OWNER_STORAGE_KEY) || '').trim();
-                if (saved) {
-                    const canonicalSaved = resolveCanonicalMemberName(saved);
-                    if (canonicalSaved) return canonicalSaved;
-                }
+                localStorage.setItem('teamtracker_device_owner', LOCKED_UPLOAD_OWNER);
             } catch (e) {}
-            return 'Francisco López';
+            return LOCKED_UPLOAD_OWNER;
         }
 
-        function setDeviceUploadOwner(memberName) {
-            const canonical = resolveCanonicalMemberName(memberName) || 'Francisco López';
+        function setDeviceUploadOwner(_memberName) {
             try {
-                localStorage.setItem(DEVICE_OWNER_STORAGE_KEY, canonical);
+                localStorage.setItem('teamtracker_device_owner', LOCKED_UPLOAD_OWNER);
             } catch (e) {}
             syncDeviceUploadOwnerUI();
-            showToast(`Identidad de subida fijada en este dispositivo: ${canonical}`);
         }
 
         function syncDeviceUploadOwnerUI() {
-            const owner = getDeviceUploadOwner();
-            const selectEl = document.getElementById('deviceUploadOwnerSelect');
-            if (selectEl) {
-                const options = Array.from(selectEl.options).map(o => o.value);
-                if (!options.includes(owner)) {
-                    const opt = document.createElement('option');
-                    opt.value = owner;
-                    opt.textContent = owner;
-                    selectEl.appendChild(opt);
-                }
-                selectEl.value = owner;
+            const labelEl = document.getElementById('lockedUploadOwnerLabel');
+            if (labelEl) {
+                labelEl.textContent = LOCKED_UPLOAD_OWNER;
             }
         }
 
@@ -1018,7 +990,7 @@
         }
 
         function getActiveUserIdForUpload() {
-            return findUserIdByCanonicalName(getDeviceUploadOwner());
+            return findUserIdByCanonicalName(LOCKED_UPLOAD_OWNER);
         }
 
 
