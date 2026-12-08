@@ -19,7 +19,7 @@
         window.__teamtrackerMapsWorkerUrl = 'https://teamtracker-maps.k2francisco.workers.dev';
         window.__teamtrackerMapsReady = false;
         window.__teamtrackerMapsListeners = [];
-        window.onSport & LifeMapsLoaded = function() {
+        window.onSportLifeMapsLoaded = function() {
             window.__teamtrackerMapsReady = true;
             const list = window.__teamtrackerMapsListeners.splice(0, window.__teamtrackerMapsListeners.length);
             list.forEach(fn => {
@@ -34,7 +34,7 @@
                 window.__renderLastDetailRouteFallback(true);
             }
         };
-        window.whenSport & LifeMapsReady = function(cb) {
+        window.whenSportLifeMapsReady = function(cb) {
             if (window.google && window.google.maps && !window.__teamtrackerMapsAuthFailed) {
                 cb();
                 return;
@@ -455,7 +455,7 @@
 
     <!-- SCRIPT PRINCIPAL -->
     <script>
-        function setSport & LifeMapsKey(newKey) {
+        function setSportLifeMapsKey(newKey) {
             const raw = (newKey || '').trim();
             const clean = raw === 'TU_CLAVE_DE_GOOGLE_MAPS' ? '' : raw;
             try {
@@ -630,20 +630,27 @@
             return maxGrade > 0 ? parseFloat(maxGrade.toFixed(1)) : 8.5;
         }
 
-        window.addEventListener('DOMContentLoaded', () => {
-            syncDeviceUploadOwnerUI();
-            syncAllAvatarsAcrossUI();
-            if(sessionStorage.getItem('sportlife_unlocked') === 'true') {
-                document.getElementById('pinLockScreen').classList.add('hidden');
-                initCharts();
-            }
+        function bootSportLifeApp() {
+            try { syncDeviceUploadOwnerUI(); } catch (e) {}
+            try { syncAllAvatarsAcrossUI(); } catch (e) {}
+            try {
+                if (sessionStorage.getItem('sportlife_unlocked') === 'true') {
+                    const lockEl = document.getElementById('pinLockScreen');
+                    if (lockEl) lockEl.classList.add('hidden');
+                    initCharts();
+                }
+            } catch (e) {}
 
             try {
                 if (window.supabase && typeof window.supabase.createClient === 'function') {
                     supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-                    document.getElementById('supabaseStatusDot').className = "w-2 h-2 rounded-full bg-lime-400 animate-pulse";
-                    document.getElementById('supabaseKpiStatus').textContent = "Conectado";
-                    document.getElementById('supabaseKpiStatus').className = "text-xl font-extrabold text-[#FF6A1A] mt-1";
+                    const dot = document.getElementById('supabaseStatusDot');
+                    const statusEl = document.getElementById('supabaseKpiStatus');
+                    if (dot) dot.className = "w-2 h-2 rounded-full bg-lime-400 animate-pulse";
+                    if (statusEl) {
+                        statusEl.textContent = "Conectado";
+                        statusEl.className = "text-xl font-extrabold text-[#FF6A1A] mt-1";
+                    }
                     loadActivitiesFromSupabase();
                 } else {
                     useFallbackData();
@@ -651,7 +658,13 @@
             } catch (e) {
                 useFallbackData();
             }
-        });
+        }
+
+        if (document.readyState === 'loading') {
+            window.addEventListener('DOMContentLoaded', bootSportLifeApp);
+        } else {
+            bootSportLifeApp();
+        }
 
         async function fetchProfilesMap() {
             const map = new Map();
@@ -1698,8 +1711,8 @@
 
             setTimeout(() => {
                 drawThumbnails();
-                if ((!window.google || !google.maps) && typeof window.whenSport & LifeMapsReady === 'function') {
-                    window.whenSport & LifeMapsReady(drawThumbnails);
+                if ((!window.google || !google.maps) && typeof window.whenSportLifeMapsReady === 'function') {
+                    window.whenSportLifeMapsReady(drawThumbnails);
                 }
             }, 100);
         }
@@ -1806,7 +1819,7 @@
                         ? 'Google Maps rechazó la clave o alcanzó su cuota en este dominio.'
                         : (hasSavedKey
                             ? 'Cargando o esperando respuesta de Google Maps...'
-                            : 'No hay clave de Google Maps configurada en este navegador (usa ?maps_key=TU_CLAVE o setSport & LifeMapsKey("TU_CLAVE")).');
+                            : 'No hay clave de Google Maps configurada en este navegador (usa ?maps_key=TU_CLAVE o setSportLifeMapsKey("TU_CLAVE")).');
 
                     mapContainer.innerHTML = `
                         <div class="w-full h-full flex flex-col items-center justify-center p-6 bg-slate-950 relative">
@@ -1864,8 +1877,8 @@
 
                 if (!window.google || !google.maps || window.__teamtrackerMapsAuthFailed) {
                     renderRouteFallbackCanvas(Boolean(window.__teamtrackerMapsAuthFailed));
-                    if (!window.__teamtrackerMapsAuthFailed && typeof window.whenSport & LifeMapsReady === 'function') {
-                        window.whenSport & LifeMapsReady(() => {
+                    if (!window.__teamtrackerMapsAuthFailed && typeof window.whenSportLifeMapsReady === 'function') {
+                        window.whenSportLifeMapsReady(() => {
                             if (document.getElementById('routeDetailPage') && !document.getElementById('routeDetailPage').classList.contains('hidden')) {
                                 openRouteDetailPageById(act.id);
                             }
