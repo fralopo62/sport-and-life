@@ -1,4 +1,4 @@
-# team_tracker
+# sport-and-life
 
 A new Flutter project.
 
