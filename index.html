@@ -467,6 +467,7 @@
         }
 
         const CORRECT_PIN = "123456";
+        // Configura aquí o vía ?neon_url=... / setSportLifeNeonConfig(url, key) tu endpoint HTTP de Neon
         const DEFAULT_NEON_API_URL = 'https://sport-and-life-api.k2francisco.workers.dev';
         const DEFAULT_NEON_API_KEY = '';
 
@@ -1826,6 +1827,124 @@
             return [];
         }
 
+        function fetchElevationAlongPath(pathCoords) {
+            return new Promise((resolve) => {
+                if (!window.google || !google.maps || !google.maps.ElevationService || !Array.isArray(pathCoords) || pathCoords.length < 2) {
+                    resolve([]);
+                    return;
+                }
+                const service = new google.maps.ElevationService();
+                const samples = Math.min(256, Math.max(25, pathCoords.length));
+                const latLngs = pathCoords.map(c => new google.maps.LatLng(Number(c.lat), Number(c.lng)));
+                service.getElevationAlongPath({ path: latLngs, samples }, (results, status) => {
+                    if (status === google.maps.ElevationStatus.OK && Array.isArray(results) && results.length > 0) {
+                        resolve(results.map((r, i) => ({
+                            lat: r.location ? r.location.lat() : pathCoords[Math.min(pathCoords.length - 1, Math.floor(i * pathCoords.length / results.length))].lat,
+                            lng: r.location ? r.location.lng() : pathCoords[Math.min(pathCoords.length - 1, Math.floor(i * pathCoords.length / results.length))].lng,
+                            elevation: Number.isFinite(Number(r.elevation)) ? Number(Number(r.elevation).toFixed(1)) : 0
+                        })));
+                    } else {
+                        resolve([]);
+                    }
+                });
+            });
+        }
+
+        async function persistElevationTrackpointsToNeon(activityId, act, elevSamples) {
+            if (!activityId || !Array.isArray(elevSamples) || elevSamples.length < 2) return [];
+            const { url } = getNeonConfig();
+            const baseMs = act.rawStartTime && !isNaN(Date.parse(act.rawStartTime)) ? Date.parse(act.rawStartTime) : Date.now();
+            const totalSecs = Number(act.total_seconds || act.moving_seconds || 0);
+            let accM = 0;
+            const tps = elevSamples.map((s, idx) => {
+                if (idx > 0) {
+                    accM += haversineDistance(elevSamples[idx - 1].lat, elevSamples[idx - 1].lng, s.lat, s.lng) * 1000;
+                }
+                const ratio = elevSamples.length > 1 ? idx / (elevSamples.length - 1) : 0;
+                return {
+                    seq: idx,
+                    latitude: s.lat,
+                    longitude: s.lng,
+                    elevation: s.elevation,
+                    recorded_at: totalSecs > 0 ? new Date(baseMs + ratio * totalSecs * 1000).toISOString() : null,
+                    distance_from_start: Number(accM.toFixed(2))
+                };
+            });
+
+            if (url) {
+                try {
+                    const baseApi = url.replace(/\/+$/, '');
+                    await fetch(`${baseApi}/activities/${encodeURIComponent(activityId)}/trackpoints`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ replace: true, trackpoints: tps })
+                    });
+                } catch (e) {
+                    console.warn('No se pudieron persistir trackpoints de elevación en Neon:', e);
+                }
+            }
+            return tps.map(normalizeTrackpointRow).filter(Boolean);
+        }
+
+        function fetchElevationAlongPath(pathCoords) {
+            return new Promise((resolve) => {
+                if (!window.google || !google.maps || !google.maps.ElevationService || !Array.isArray(pathCoords) || pathCoords.length < 2) {
+                    resolve([]);
+                    return;
+                }
+                const service = new google.maps.ElevationService();
+                const samples = Math.min(256, Math.max(25, pathCoords.length));
+                const latLngs = pathCoords.map(c => new google.maps.LatLng(Number(c.lat), Number(c.lng)));
+                service.getElevationAlongPath({ path: latLngs, samples }, (results, status) => {
+                    if (status === google.maps.ElevationStatus.OK && Array.isArray(results) && results.length > 0) {
+                        resolve(results.map((r, i) => ({
+                            lat: r.location ? r.location.lat() : pathCoords[Math.min(pathCoords.length - 1, Math.floor(i * pathCoords.length / results.length))].lat,
+                            lng: r.location ? r.location.lng() : pathCoords[Math.min(pathCoords.length - 1, Math.floor(i * pathCoords.length / results.length))].lng,
+                            elevation: Number.isFinite(Number(r.elevation)) ? Number(Number(r.elevation).toFixed(1)) : 0
+                        })));
+                    } else {
+                        resolve([]);
+                    }
+                });
+            });
+        }
+
+        async function persistElevationTrackpointsToNeon(activityId, act, elevSamples) {
+            if (!activityId || !Array.isArray(elevSamples) || elevSamples.length < 2) return [];
+            const { url } = getNeonConfig();
+            const baseMs = act.rawStartTime && !isNaN(Date.parse(act.rawStartTime)) ? Date.parse(act.rawStartTime) : Date.now();
+            const totalSecs = Number(act.total_seconds || act.moving_seconds || 0);
+            let accM = 0;
+            const tps = elevSamples.map((s, idx) => {
+                if (idx > 0) {
+                    accM += haversineDistance(elevSamples[idx - 1].lat, elevSamples[idx - 1].lng, s.lat, s.lng) * 1000;
+                }
+                const ratio = elevSamples.length > 1 ? idx / (elevSamples.length - 1) : 0;
+                return {
+                    seq: idx,
+                    latitude: s.lat,
+                    longitude: s.lng,
+                    elevation: s.elevation,
+                    recorded_at: totalSecs > 0 ? new Date(baseMs + ratio * totalSecs * 1000).toISOString() : null,
+                    distance_from_start: Number(accM.toFixed(2))
+                };
+            });
+
+            if (url) {
+                try {
+                    const baseApi = url.replace(/\/+$/, '');
+                    await fetch(`${baseApi}/activities/${encodeURIComponent(activityId)}/trackpoints`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ replace: true, trackpoints: tps })
+                    });
+                } catch (e) {
+                    console.warn('No se pudieron persistir trackpoints de elevación en Neon:', e);
+                }
+            }
+            return tps.map(normalizeTrackpointRow).filter(Boolean);
+        }
+
         async function openRouteDetailPageById(activityId) {
             const targetId = String(activityId);
             const act = fetchedActivities.find(a => String(a.id) === targetId)
@@ -2252,6 +2371,112 @@
                         });
                     }
                 } else {
+                    const routePathForElev = extractRouteCoords();
+                    const elevSamples = (routePathForElev.length >= 2 && Number(act.distance || 0) > 0.1)
+                        ? await fetchElevationAlongPath(routePathForElev)
+                        : [];
+
+                    if (elevSamples.length >= 2) {
+                        const savedPts = await persistElevationTrackpointsToNeon(act.id, act, elevSamples);
+                        lastDetailTrackpoints = savedPts;
+                        let accKm = 0;
+                        const eLabels = [];
+                        const eVals = [];
+                        savedPts.forEach((pt, idx) => {
+                            if (idx > 0) {
+                                accKm += haversineDistance(savedPts[idx - 1].latitude, savedPts[idx - 1].longitude, pt.latitude, pt.longitude);
+                            }
+                            eLabels.push(`${accKm.toFixed(2)} km`);
+                            eVals.push(Number(pt.elevation));
+                        });
+                        const minE = Math.min(...eVals);
+                        const maxE = Math.max(...eVals);
+                        const padE = Math.max(2, (maxE - minE) * 0.1);
+                        detailChartInstance = new Chart(ctx, {
+                            type: 'line',
+                            data: {
+                                labels: eLabels,
+                                datasets: [{
+                                    label: 'Altitud (m)',
+                                    data: eVals,
+                                    borderColor: '#FC5200',
+                                    backgroundColor: 'rgba(252, 82, 0, 0.20)',
+                                    fill: true,
+                                    tension: 0.35,
+                                    pointRadius: 0
+                                }]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: { legend: { display: false } },
+                                scales: {
+                                    x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+                                    y: {
+                                        min: Number((minE - padE).toFixed(1)),
+                                        max: Number((maxE + padE).toFixed(1)),
+                                        ticks: { color: '#94a3b8', maxTicksLimit: 6, callback: v => `${Math.round(Number(v))} m` },
+                                        grid: { color: '#1e293b' }
+                                    }
+                                }
+                            }
+                        });
+                        showToast(`Altimetría obtenida y guardada en Neon (${savedPts.length} puntos).`);
+                    }
+
+                    const routePathForElev = extractRouteCoords();
+                    const elevSamples = (routePathForElev.length >= 2 && Number(act.distance || 0) > 0.1)
+                        ? await fetchElevationAlongPath(routePathForElev)
+                        : [];
+
+                    if (elevSamples.length >= 2) {
+                        const savedPts = await persistElevationTrackpointsToNeon(act.id, act, elevSamples);
+                        lastDetailTrackpoints = savedPts;
+                        let accKm = 0;
+                        const eLabels = [];
+                        const eVals = [];
+                        savedPts.forEach((pt, idx) => {
+                            if (idx > 0) {
+                                accKm += haversineDistance(savedPts[idx - 1].latitude, savedPts[idx - 1].longitude, pt.latitude, pt.longitude);
+                            }
+                            eLabels.push(`${accKm.toFixed(2)} km`);
+                            eVals.push(Number(pt.elevation));
+                        });
+                        const minE = Math.min(...eVals);
+                        const maxE = Math.max(...eVals);
+                        const padE = Math.max(2, (maxE - minE) * 0.1);
+                        detailChartInstance = new Chart(ctx, {
+                            type: 'line',
+                            data: {
+                                labels: eLabels,
+                                datasets: [{
+                                    label: 'Altitud (m)',
+                                    data: eVals,
+                                    borderColor: '#FC5200',
+                                    backgroundColor: 'rgba(252, 82, 0, 0.20)',
+                                    fill: true,
+                                    tension: 0.35,
+                                    pointRadius: 0
+                                }]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: { legend: { display: false } },
+                                scales: {
+                                    x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+                                    y: {
+                                        min: Number((minE - padE).toFixed(1)),
+                                        max: Number((maxE + padE).toFixed(1)),
+                                        ticks: { color: '#94a3b8', maxTicksLimit: 6, callback: v => `${Math.round(Number(v))} m` },
+                                        grid: { color: '#1e293b' }
+                                    }
+                                }
+                            }
+                        });
+                        showToast(`Altimetría obtenida y guardada en Neon (${savedPts.length} puntos).`);
+                    }
+
                     const splits = Array.isArray(act.splits) ? act.splits : [];
                     if (splits.length > 0) {
                         const splitLabels = [];
