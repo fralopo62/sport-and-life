@@ -11,8 +11,6 @@
     <!-- Chart.js para Estadísticas y Altimetría -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-    <!-- Supabase JS Client Global CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
     <!-- Google Maps API Oficial (vía Cloudflare Worker por defecto, o localStorage / ?maps_key=) -->
     <script>
@@ -69,9 +67,9 @@
 
             const script = document.createElement('script');
             if (savedKey) {
-                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onSport & LifeMapsLoaded`;
+                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onSportLifeMapsLoaded`;
             } else {
-                script.src = `${window.__teamtrackerMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onSport & LifeMapsLoaded`;
+                script.src = `${window.__teamtrackerMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onSportLifeMapsLoaded`;
             }
             script.async = true;
             script.defer = true;
@@ -154,7 +152,7 @@
     <div id="pinLockScreen" class="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-4">
         <div class="bg-[#12151C] border sl-card-neon p-8 rounded-2xl max-w-md w-full shadow-2xl text-center space-y-6 relative overflow-hidden">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-[#090a0d] border border-[#FC5200]/50 flex items-center justify-center shadow-lg shadow-[#ff1e8a]/25 p-1.5">
-                <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='55%25' stop-color='%23ff6a1a'/%3E%3Cstop offset='100%25' stop-color='%23ff1e8a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='120' height='120' rx='28' fill='%23090a0d'/%3E%3Ccircle cx='60' cy='60' r='44' fill='none' stroke='url(%23g)' stroke-width='5' stroke-dasharray='210 35'/%3E%3Cpath d='M32 74 L52 46 L68 64 L88 38' fill='none' stroke='url(%23g)' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='88' cy='38' r='6' fill='%23ff1e8a'/%3E%3C/svg%3E" alt="Logo Sport & Life" class="w-full h-full object-contain rounded-xl">
+                <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='slGrad' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='52%25' stop-color='%23FF6A1A'/%3E%3Cstop offset='100%25' stop-color='%23FF1E8A'/%3E%3C/linearGradient%3E%3ClinearGradient id='slGlow' x1='0%25' y1='100%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23FF1E8A' stop-opacity='0.25'/%3E%3Cstop offset='100%25' stop-color='%23FC5200' stop-opacity='0.05'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='30' fill='%23090A0D'/%3E%3Crect x='4' y='4' width='120' height='120' rx='27' fill='url(%23slGlow)' stroke='url(%23slGrad)' stroke-width='2.5'/%3E%3Cpath d='M22 42 Q42 22 74 24' fill='none' stroke='%23FC5200' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M54 104 Q88 106 106 82' fill='none' stroke='%23FF1E8A' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M24 84 L48 54 L66 72 L96 36' fill='none' stroke='url(%23slGrad)' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='96' cy='36' r='7.5' fill='%23FF1E8A'/%3E%3Ccircle cx='96' cy='36' r='3.5' fill='%23FFFFFF'/%3E%3Ctext x='64' y='103' text-anchor='middle' font-family='Inter, Arial, sans-serif' font-weight='900' font-size='18' letter-spacing='2' fill='url(%23slGrad)'%3ES%26L%3C/text%3E%3C/svg%3E" alt="Logo Sport & Life" class="w-full h-full object-contain rounded-xl">
             </div>
             <div>
                 <h2 class="text-2xl font-extrabold text-slate-100">Acceso Privado Familiar</h2>
@@ -182,12 +180,12 @@
         <div class="max-w-7xl mx-auto flex items-center justify-between">
             <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('dashboard')">
                 <div class="w-11 h-11 rounded-xl bg-[#090a0d] border border-[#FC5200]/60 flex items-center justify-center shadow-lg shadow-[#FC5200]/25 p-1">
-                    <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='55%25' stop-color='%23ff6a1a'/%3E%3Cstop offset='100%25' stop-color='%23ff1e8a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='120' height='120' rx='28' fill='%23090a0d'/%3E%3Ccircle cx='60' cy='60' r='44' fill='none' stroke='url(%23g)' stroke-width='5' stroke-dasharray='210 35'/%3E%3Cpath d='M32 74 L52 46 L68 64 L88 38' fill='none' stroke='url(%23g)' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='88' cy='38' r='6' fill='%23ff1e8a'/%3E%3C/svg%3E" alt="Sport & Life" class="w-full h-full object-contain rounded-lg">
+                    <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='slGrad' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='52%25' stop-color='%23FF6A1A'/%3E%3Cstop offset='100%25' stop-color='%23FF1E8A'/%3E%3C/linearGradient%3E%3ClinearGradient id='slGlow' x1='0%25' y1='100%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23FF1E8A' stop-opacity='0.25'/%3E%3Cstop offset='100%25' stop-color='%23FC5200' stop-opacity='0.05'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='30' fill='%23090A0D'/%3E%3Crect x='4' y='4' width='120' height='120' rx='27' fill='url(%23slGlow)' stroke='url(%23slGrad)' stroke-width='2.5'/%3E%3Cpath d='M22 42 Q42 22 74 24' fill='none' stroke='%23FC5200' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M54 104 Q88 106 106 82' fill='none' stroke='%23FF1E8A' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M24 84 L48 54 L66 72 L96 36' fill='none' stroke='url(%23slGrad)' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='96' cy='36' r='7.5' fill='%23FF1E8A'/%3E%3Ccircle cx='96' cy='36' r='3.5' fill='%23FFFFFF'/%3E%3Ctext x='64' y='103' text-anchor='middle' font-family='Inter, Arial, sans-serif' font-weight='900' font-size='18' letter-spacing='2' fill='url(%23slGrad)'%3ES%26L%3C/text%3E%3C/svg%3E" alt="Sport & Life" class="w-full h-full object-contain rounded-lg">
                 </div>
                 <div>
                     <span class="text-xl font-extrabold tracking-tight bg-gradient-to-r from-[#FC5200] via-[#FF6A1A] to-[#FF1E8A] bg-clip-text text-transparent">Sport & Life</span>
                     <span class="hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-[#FF6A1A] border border-slate-700 inline-flex items-center gap-1.5">
-                        <span id="supabaseStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Supabase Cloud
+                        <span id="neonStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Neon DB
                     </span>
                 </div>
             </div>
@@ -251,7 +249,7 @@
                 </div>
                 <div class="bg-[#12151C]/95 border sl-card-neon p-4 rounded-2xl">
                     <p class="text-xs font-semibold text-slate-400 uppercase">Estado Base de Datos</p>
-                    <h3 class="text-xl font-extrabold text-amber-400 mt-1" id="supabaseKpiStatus">Conectando...</h3>
+                    <h3 class="text-xl font-extrabold text-amber-400 mt-1" id="neonKpiStatus">Conectando...</h3>
                 </div>
             </div>
 
@@ -260,7 +258,7 @@
                 
                 <!-- Feed de Actividades (Izquierda) -->
                 <div class="lg:col-span-2 space-y-4" id="activitiesFeed">
-                    <div class="text-center py-10 text-slate-500">Cargando actividades desde Supabase...</div>
+                    <div class="text-center py-10 text-slate-500">Cargando actividades desde Neon...</div>
                 </div>
 
                 <!-- Columna Lateral (Derecha) -->
@@ -469,10 +467,65 @@
         }
 
         const CORRECT_PIN = "123456";
-        const SUPABASE_URL = 'https://nksbxroquxrstakvnpbk.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rc2J4cm9xdXhyc3Rha3ZucGJrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEwMTg3NjQsImV4cCI6MjEwNjU5NDc2NH0.xkUD-kHWVeuShg0s3D2EHp3FpWPStjlQ0n9m2e1koLY';
+        // Configura aquí o vía ?neon_url=... / setSportLifeNeonConfig(url, key) tu endpoint HTTP de Neon
+        const DEFAULT_NEON_API_URL = '';
+        const DEFAULT_NEON_API_KEY = '';
 
-        let supabaseClient = null;
+        function getNeonConfig() {
+            let url = DEFAULT_NEON_API_URL;
+            let key = DEFAULT_NEON_API_KEY;
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const qUrl = (params.get('neon_url') || '').trim();
+                const qKey = (params.get('neon_key') || '').trim();
+                if (qUrl) localStorage.setItem('sportlife_neon_url', qUrl);
+                if (qKey) localStorage.setItem('sportlife_neon_key', qKey);
+                url = (localStorage.getItem('sportlife_neon_url') || url || '').trim();
+                key = (localStorage.getItem('sportlife_neon_key') || key || '').trim();
+            } catch (e) {}
+            return { url, key };
+        }
+
+        function setSportLifeNeonConfig(url, key = '') {
+            try {
+                if ((url || '').trim()) {
+                    localStorage.setItem('sportlife_neon_url', url.trim());
+                } else {
+                    localStorage.removeItem('sportlife_neon_url');
+                }
+                if ((key || '').trim()) {
+                    localStorage.setItem('sportlife_neon_key', key.trim());
+                } else {
+                    localStorage.removeItem('sportlife_neon_key');
+                }
+            } catch (e) {}
+            window.location.reload();
+        }
+
+        async function neonQuery(sqlOrPayload, params = []) {
+            const { url, key } = getNeonConfig();
+            if (!url) {
+                throw new Error('Neon no configurado');
+            }
+            const headers = { 'Content-Type': 'application/json' };
+            if (key) {
+                headers['Authorization'] = `Bearer ${key}`;
+                headers['Neon-Connection-String'] = key;
+            }
+            const body = typeof sqlOrPayload === 'string'
+                ? JSON.stringify({ query: sqlOrPayload, params })
+                : JSON.stringify(sqlOrPayload);
+
+            const resp = await fetch(url, { method: 'POST', headers, body });
+            if (!resp.ok) {
+                throw new Error(`HTTP ${resp.status}`);
+            }
+            const json = await resp.json();
+            if (Array.isArray(json)) return json;
+            if (Array.isArray(json.rows)) return json.rows;
+            if (Array.isArray(json.data)) return json.data;
+            return [];
+        }
         let activeFilterUser = 'Toda la familia';
         let googleMapInstance = null;
         let googlePolylineInstance = null;
@@ -642,16 +695,16 @@
             } catch (e) {}
 
             try {
-                if (window.supabase && typeof window.supabase.createClient === 'function') {
-                    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-                    const dot = document.getElementById('supabaseStatusDot');
-                    const statusEl = document.getElementById('supabaseKpiStatus');
+                const { url } = getNeonConfig();
+                if (url) {
+                    const dot = document.getElementById('neonStatusDot');
+                    const statusEl = document.getElementById('neonKpiStatus');
                     if (dot) dot.className = "w-2 h-2 rounded-full bg-lime-400 animate-pulse";
                     if (statusEl) {
-                        statusEl.textContent = "Conectado";
+                        statusEl.textContent = "Neon Listo";
                         statusEl.className = "text-xl font-extrabold text-[#FF6A1A] mt-1";
                     }
-                    loadActivitiesFromSupabase();
+                    loadActivitiesFromNeon();
                 } else {
                     useFallbackData();
                 }
@@ -668,14 +721,9 @@
 
         async function fetchProfilesMap() {
             const map = new Map();
-            if (!supabaseClient) return map;
-
             try {
-                const { data, error } = await supabaseClient
-                    .from('profiles')
-                    .select('id, display_name, avatar_url');
-
-                if (!error && Array.isArray(data)) {
+                const data = await neonQuery('SELECT id, display_name, avatar_url FROM profiles');
+                if (Array.isArray(data)) {
                     for (const p of data) {
                         if (!p?.id) continue;
                         const pid = String(p.id);
@@ -694,7 +742,7 @@
                     }
                 }
             } catch (e) {
-                console.warn('No se pudo leer profiles:', e);
+                console.warn('No se pudo leer profiles en Neon:', e);
             }
             return map;
         }
@@ -716,34 +764,16 @@
             return '';
         }
 
-        async function loadActivitiesFromSupabase() {
+        async function loadActivitiesFromNeon() {
             try {
                 profilesById = await fetchProfilesMap();
 
-                const allRows = [];
-                const pageSize = 1000;
-                let from = 0;
-
-                while (true) {
-                    const { data, error } = await supabaseClient
-                        .from('activities')
-                        .select('*')
-                        .order('start_time', { ascending: false })
-                        .range(from, from + pageSize - 1);
-
-                    if (error) {
-                        throw error;
-                    }
-
-                    if (!data || data.length === 0) {
-                        break;
-                    }
-
-                    allRows.push(...data);
-                    if (data.length < pageSize) {
-                        break;
-                    }
-                    from += pageSize;
+                const rows = await neonQuery('SELECT * FROM activities ORDER BY start_time DESC');
+                const allRows = Array.isArray(rows) ? rows : [];
+                const statusEl = document.getElementById('neonKpiStatus');
+                if (statusEl) {
+                    statusEl.textContent = "Conectado";
+                    statusEl.className = "text-xl font-extrabold text-[#FF6A1A] mt-1";
                 }
 
                 const canonicalLabelByUserId = new Map();
@@ -801,8 +831,8 @@
         }
 
         function useFallbackData() {
-            document.getElementById('supabaseKpiStatus').textContent = "Sin conexión";
-            document.getElementById('supabaseKpiStatus').className = "text-xl font-extrabold text-amber-400 mt-1";
+            document.getElementById('neonKpiStatus').textContent = "Sin conexión";
+            document.getElementById('neonKpiStatus').className = "text-xl font-extrabold text-amber-400 mt-1";
             fetchedActivities = [];
             renderActiveAthletesDropdown();
             renderRealRanking();
@@ -894,7 +924,7 @@
                 .sort((a, b) => b.km - a.km || b.count - a.count);
 
             if (ranked.length === 0) {
-                rankingContainer.innerHTML = `<p class="text-xs text-slate-500 text-center py-4">Sin actividades registradas en Supabase</p>`;
+                rankingContainer.innerHTML = `<p class="text-xs text-slate-500 text-center py-4">Sin actividades registradas en Neon</p>`;
                 return;
             }
 
@@ -1491,42 +1521,31 @@
                     if (newActivity.max_altitude_m !== undefined) dbRow.max_altitude_m = newActivity.max_altitude_m;
                     if (newActivity.start_temperature !== undefined) dbRow.start_temperature = newActivity.start_temperature;
 
-                    if (supabaseClient) {
+                    const { url: neonUrl } = getNeonConfig();
+                    if (neonUrl) {
                         try {
-                            let dupQuery = supabaseClient
-                                .from('activities')
-                                .select('id, title, distance_km, start_time')
-                                .eq('title', dbRow.title);
-                            if (dbRow.start_time) {
-                                dupQuery = dupQuery.eq('start_time', dbRow.start_time);
-                            }
-                            const { data: existingRows, error: checkErr } = await dupQuery.limit(5);
-
-                            if (!checkErr && Array.isArray(existingRows) && existingRows.length > 0) {
+                            const existingRows = await neonQuery(
+                                'SELECT id, title, distance_km, start_time FROM activities WHERE title = $1 LIMIT 5',
+                                [dbRow.title]
+                            );
+                            if (Array.isArray(existingRows) && existingRows.length > 0) {
                                 const alreadyInDb = existingRows.some(r =>
-                                    Math.abs(Number(r.distance_km || 0) - Number(dbRow.distance_km || 0)) < 0.05
+                                    Math.abs(Number(r.distance_km || 0) - Number(dbRow.distance_km || 0)) < 0.05 &&
+                                    (!dbRow.start_time || !r.start_time || Math.abs(Date.parse(r.start_time) - Date.parse(dbRow.start_time)) < 120000)
                                 );
                                 if (alreadyInDb) {
-                                    showToast('Esta ruta ya está guardada en Supabase; se evita duplicarla.');
-                                    await loadActivitiesFromSupabase();
+                                    showToast('Esta ruta ya está guardada en Neon; se evita duplicarla.');
+                                    await loadActivitiesFromNeon();
                                     return;
                                 }
                             }
 
-                            let { error } = await supabaseClient.from('activities').insert([dbRow]);
-                            if (error && (dbRow.max_altitude_m !== undefined || dbRow.start_temperature !== undefined)) {
-                                const fallbackRow = { ...dbRow };
-                                delete fallbackRow.max_altitude_m;
-                                delete fallbackRow.start_temperature;
-                                const retry = await supabaseClient.from('activities').insert([fallbackRow]);
-                                error = retry.error;
-                            }
-                            if (error) throw error;
-                            showToast('¡Ruta guardada en Supabase!');
-                            await loadActivitiesFromSupabase();
+                            await neonQuery({ action: 'insert_activity', row: dbRow });
+                            showToast('¡Ruta guardada en Neon!');
+                            await loadActivitiesFromNeon();
                         } catch(err) {
-                            console.error('Error al insertar en Supabase public.activities:', err, newActivity);
-                            const errMsg = (err && (err.message || err.details || err.code)) || 'Error de permisos (RLS) o esquema en Supabase';
+                            console.error('Error al insertar en Neon activities:', err, newActivity);
+                            const errMsg = (err && (err.message || err.details || err.code)) || 'Error de conexión o esquema en Neon';
                             fetchedActivities.unshift({
                                 ...newActivity,
                                 id: `local-${Date.now()}`,
@@ -1548,7 +1567,7 @@
                             renderRealRanking();
                             renderFilteredFeed();
                             updateKpis();
-                            showToast(`No se guardó en Supabase (${errMsg}). Solo visible en local.`);
+                            showToast(`No se guardó en Neon (${errMsg}). Solo visible en local.`);
                         }
                     } else {
                         fetchedActivities.unshift({
@@ -1718,32 +1737,17 @@
         }
 
         async function fetchTrackpointsForActivity(activityId) {
-            if (!supabaseClient || !activityId) return [];
-
-            const allPoints = [];
-            const pageSize = 1000;
-            let from = 0;
-
-            while (true) {
-                const { data, error } = await supabaseClient
-                    .from('activity_trackpoints')
-                    .select('*')
-                    .eq('activity_id', activityId)
-                    .order('timestamp', { ascending: true })
-                    .range(from, from + pageSize - 1);
-
-                if (error) {
-                    console.warn('Error leyendo activity_trackpoints:', error);
-                    break;
-                }
-                if (!data || data.length === 0) break;
-
-                allPoints.push(...data);
-                if (data.length < pageSize) break;
-                from += pageSize;
+            if (!activityId) return [];
+            try {
+                const pts = await neonQuery(
+                    'SELECT * FROM activity_trackpoints WHERE activity_id = $1 ORDER BY timestamp ASC',
+                    [activityId]
+                );
+                return Array.isArray(pts) ? pts : [];
+            } catch (error) {
+                console.warn('Error leyendo activity_trackpoints en Neon:', error);
+                return [];
             }
-
-            return allPoints;
         }
 
         async function openRouteDetailPageById(activityId) {
@@ -2546,11 +2550,12 @@
             if (uid && profilesById.has(uid)) {
                 profilesById.get(uid).avatarUrl = urlOrData;
             }
-            if (supabaseClient && uid) {
+            const { url: neonUrl } = getNeonConfig();
+            if (neonUrl && uid) {
                 try {
-                    await supabaseClient.from('profiles').update({ avatar_url: urlOrData }).eq('id', uid);
+                    await neonQuery('UPDATE profiles SET avatar_url = $1 WHERE id = $2', [urlOrData, uid]);
                 } catch (e) {
-                    console.warn('No se pudo actualizar avatar_url en Supabase:', e);
+                    console.warn('No se pudo actualizar avatar_url en Neon:', e);
                 }
             }
             syncAllAvatarsAcrossUI();
@@ -2559,11 +2564,11 @@
         async function resetCurrentAvatar() {
             if (!currentAvatarMemberName) return;
             const canonical = resolveCanonicalMemberName(currentAvatarMemberName);
-            await loadActivitiesFromSupabase();
+            await loadActivitiesFromNeon();
             const restoredSrc = getAvatarForAthlete(canonical);
             document.getElementById('newAvatarUrlInput').value = restoredSrc;
             closeAvatarModal();
-            showToast('Avatar sincronizado desde Supabase.');
+            showToast('Avatar sincronizado desde Neon.');
         }
 
         function saveNewAvatar() {
