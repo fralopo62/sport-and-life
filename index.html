@@ -14,30 +14,30 @@
 
     <!-- Google Maps API Oficial (vía Cloudflare Worker por defecto, o localStorage / ?maps_key=) -->
     <script>
-        window.__teamtrackerMapsWorkerUrl = 'https://teamtracker-maps.k2francisco.workers.dev';
-        window.__teamtrackerMapsReady = false;
-        window.__teamtrackerMapsListeners = [];
+        window.__sportLifeMapsWorkerUrl = 'https://teamtracker-maps.k2francisco.workers.dev';
+        window.__sportLifeMapsReady = false;
+        window.__sportLifeMapsListeners = [];
         window.onSportLifeMapsLoaded = function() {
-            window.__teamtrackerMapsReady = true;
-            const list = window.__teamtrackerMapsListeners.splice(0, window.__teamtrackerMapsListeners.length);
+            window.__sportLifeMapsReady = true;
+            const list = window.__sportLifeMapsListeners.splice(0, window.__sportLifeMapsListeners.length);
             list.forEach(fn => {
                 try { fn(); } catch (err) {}
             });
         };
-        window.__teamtrackerMapsAuthFailed = false;
+        window.__sportLifeMapsAuthFailed = false;
         window.gm_authFailure = function() {
-            window.__teamtrackerMapsAuthFailed = true;
+            window.__sportLifeMapsAuthFailed = true;
             const detailMapEl = document.getElementById('googleDetailMap');
             if (detailMapEl && typeof window.__renderLastDetailRouteFallback === 'function') {
                 window.__renderLastDetailRouteFallback(true);
             }
         };
         window.whenSportLifeMapsReady = function(cb) {
-            if (window.google && window.google.maps && !window.__teamtrackerMapsAuthFailed) {
+            if (window.google && window.google.maps && !window.__sportLifeMapsAuthFailed) {
                 cb();
                 return;
             }
-            window.__teamtrackerMapsListeners.push(cb);
+            window.__sportLifeMapsListeners.push(cb);
         };
 
         (function() {
@@ -69,7 +69,7 @@
             if (savedKey) {
                 script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onSportLifeMapsLoaded`;
             } else {
-                script.src = `${window.__teamtrackerMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onSportLifeMapsLoaded`;
+                script.src = `${window.__sportLifeMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onSportLifeMapsLoaded`;
             }
             script.async = true;
             script.defer = true;
@@ -152,7 +152,7 @@
     <div id="pinLockScreen" class="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-4">
         <div class="bg-[#12151C] border sl-card-neon p-8 rounded-2xl max-w-md w-full shadow-2xl text-center space-y-6 relative overflow-hidden">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-[#090a0d] border border-[#FC5200]/50 flex items-center justify-center shadow-lg shadow-[#ff1e8a]/25 p-1.5">
-                <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='slGrad' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='52%25' stop-color='%23FF6A1A'/%3E%3Cstop offset='100%25' stop-color='%23FF1E8A'/%3E%3C/linearGradient%3E%3ClinearGradient id='slGlow' x1='0%25' y1='100%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23FF1E8A' stop-opacity='0.25'/%3E%3Cstop offset='100%25' stop-color='%23FC5200' stop-opacity='0.05'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='30' fill='%23090A0D'/%3E%3Crect x='4' y='4' width='120' height='120' rx='27' fill='url(%23slGlow)' stroke='url(%23slGrad)' stroke-width='2.5'/%3E%3Cpath d='M22 42 Q42 22 74 24' fill='none' stroke='%23FC5200' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M54 104 Q88 106 106 82' fill='none' stroke='%23FF1E8A' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M24 84 L48 54 L66 72 L96 36' fill='none' stroke='url(%23slGrad)' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='96' cy='36' r='7.5' fill='%23FF1E8A'/%3E%3Ccircle cx='96' cy='36' r='3.5' fill='%23FFFFFF'/%3E%3Ctext x='64' y='103' text-anchor='middle' font-family='Inter, Arial, sans-serif' font-weight='900' font-size='18' letter-spacing='2' fill='url(%23slGrad)'%3ES%26L%3C/text%3E%3C/svg%3E" alt="Logo Sport & Life" class="w-full h-full object-contain rounded-xl">
+                <img src="logo_sport_and_life_2.jpg" alt="Sport & Life" class="w-10 h-10 rounded-full object-cover border border-orange-500/40 shadow-md" />
             </div>
             <div>
                 <h2 class="text-2xl font-extrabold text-slate-100">Acceso Privado Familiar</h2>
@@ -180,7 +180,7 @@
         <div class="max-w-7xl mx-auto flex items-center justify-between">
             <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('dashboard')">
                 <div class="w-11 h-11 rounded-xl bg-[#090a0d] border border-[#FC5200]/60 flex items-center justify-center shadow-lg shadow-[#FC5200]/25 p-1">
-                    <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='slGrad' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FC5200'/%3E%3Cstop offset='52%25' stop-color='%23FF6A1A'/%3E%3Cstop offset='100%25' stop-color='%23FF1E8A'/%3E%3C/linearGradient%3E%3ClinearGradient id='slGlow' x1='0%25' y1='100%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%23FF1E8A' stop-opacity='0.25'/%3E%3Cstop offset='100%25' stop-color='%23FC5200' stop-opacity='0.05'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='30' fill='%23090A0D'/%3E%3Crect x='4' y='4' width='120' height='120' rx='27' fill='url(%23slGlow)' stroke='url(%23slGrad)' stroke-width='2.5'/%3E%3Cpath d='M22 42 Q42 22 74 24' fill='none' stroke='%23FC5200' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M54 104 Q88 106 106 82' fill='none' stroke='%23FF1E8A' stroke-width='4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M24 84 L48 54 L66 72 L96 36' fill='none' stroke='url(%23slGrad)' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='96' cy='36' r='7.5' fill='%23FF1E8A'/%3E%3Ccircle cx='96' cy='36' r='3.5' fill='%23FFFFFF'/%3E%3Ctext x='64' y='103' text-anchor='middle' font-family='Inter, Arial, sans-serif' font-weight='900' font-size='18' letter-spacing='2' fill='url(%23slGrad)'%3ES%26L%3C/text%3E%3C/svg%3E" alt="Sport & Life" class="w-full h-full object-contain rounded-lg">
+                    <img src="logo_sport_and_life_2.jpg" alt="Sport & Life" class="w-10 h-10 rounded-full object-cover border border-orange-500/40 shadow-md" />
                 </div>
                 <div>
                     <span class="text-xl font-extrabold tracking-tight bg-gradient-to-r from-[#FC5200] via-[#FF6A1A] to-[#FF1E8A] bg-clip-text text-transparent">Sport & Life</span>
@@ -266,7 +266,7 @@
 
                     <!-- BOTÓN CARGAR RUTA COMPACTO CON IDENTIDAD DE DISPOSITIVO -->
                     <div class="bg-[#12151C] border sl-card-neon hover:border-[#FF1E8A]/50 p-4 rounded-2xl transition-all shadow-xl space-y-3">
-                        <input type="file" id="gpxFileInput" accept=".gpx,.fit" class="hidden" onchange="uploadRouteToSupabase(this)">
+                        <input type="file" id="gpxFileInput" accept=".gpx,.fit" class="hidden" onchange="uploadRouteToNeon(this)">
                         <div class="flex items-center space-x-3.5 cursor-pointer group" onclick="triggerFileUpload()">
                             <div class="w-11 h-11 rounded-xl bg-[#FC5200]/15 text-[#FF6A1A] flex items-center justify-center border border-[#FC5200]/30 group-hover:bg-lime-500 group-hover:text-slate-950 transition-all shrink-0">
                                 <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
@@ -303,7 +303,7 @@
             <div class="flex justify-between items-center bg-[#12151C] border sl-card-neon p-6 rounded-2xl">
                 <div>
                     <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-route text-[#FF1E8A]"></i> Segmentos Familiares</h2>
-                    <p class="text-xs text-slate-400 mt-1">Sincroniza y cronometra tramos específicos en tus rutas de Supabase.</p>
+                    <p class="text-xs text-slate-400 mt-1">Sincroniza y cronometra tramos específicos en tus rutas de Neon.</p>
                 </div>
             </div>
         </div>
@@ -545,7 +545,7 @@
         };
 
         const AVATARES = { ...AVATARES_DEFAULT };
-        let supabaseAvatarsByMember = {};
+        let neonAvatarsByMember = {};
 
         const KNOWN_LABELS = {
             'k2francisco@gmail.com': 'Francisco López',
@@ -596,8 +596,8 @@
                 if (prof && prof.avatarUrl) return prof.avatarUrl;
             }
             const canonical = resolveCanonicalMemberName(name);
-            if (supabaseAvatarsByMember[canonical]) {
-                return supabaseAvatarsByMember[canonical];
+            if (neonAvatarsByMember[canonical]) {
+                return neonAvatarsByMember[canonical];
             }
             if (AVATARES[canonical]) {
                 return AVATARES[canonical];
@@ -736,7 +736,7 @@
                         const byIdLabel = resolveNameByUserId(pid);
                         const canonical = resolveCanonicalMemberName(byIdLabel || dName);
                         if (canonical && aUrl) {
-                            supabaseAvatarsByMember[canonical] = aUrl;
+                            neonAvatarsByMember[canonical] = aUrl;
                             AVATARES[canonical] = aUrl;
                         }
                     }
@@ -1222,7 +1222,7 @@
 
                 if (isDefinition) {
                     if (offset + 5 > endOffset) break;
-                    offset += 1; // reserved
+                    offset += 1;
                     const arch = view.getUint8(offset);
                     offset += 1;
                     const littleEndian = arch === 0;
@@ -1277,7 +1277,6 @@
                     offset = Math.min(endOffset, cursor + (def.devTotalSize || 0));
 
                     if (def.globalMsgNum === 20) {
-                        // record message
                         let tsSec = recordValues[253];
                         if (typeof tsSec === 'number' && tsSec > 0) {
                             lastTimestampSec = tsSec;
@@ -1336,7 +1335,6 @@
                             lastAlt = ele;
                         }
                     } else if (def.globalMsgNum === 18) {
-                        // session message
                         const startTs = typeof recordValues[2] === 'number' ? FIT_EPOCH_MS + recordValues[2] * 1000 : null;
                         const elapsedSec = typeof recordValues[7] === 'number' ? recordValues[7] / 1000 : null;
                         const timerSec = typeof recordValues[8] === 'number' ? recordValues[8] / 1000 : null;
@@ -1414,7 +1412,7 @@
             });
         }
 
-        async function uploadRouteToSupabase(input) {
+        async function uploadRouteToNeon(input) {
             if (isUploadingRoute) {
                 showToast('Ya se está procesando una ruta, espera un momento...');
                 return;
@@ -1879,9 +1877,9 @@
 
                 window.__renderLastDetailRouteFallback = renderRouteFallbackCanvas;
 
-                if (!window.google || !google.maps || window.__teamtrackerMapsAuthFailed) {
-                    renderRouteFallbackCanvas(Boolean(window.__teamtrackerMapsAuthFailed));
-                    if (!window.__teamtrackerMapsAuthFailed && typeof window.whenSportLifeMapsReady === 'function') {
+                if (!window.google || !google.maps || window.__sportLifeMapsAuthFailed) {
+                    renderRouteFallbackCanvas(Boolean(window.__sportLifeMapsAuthFailed));
+                    if (!window.__sportLifeMapsAuthFailed && typeof window.whenSportLifeMapsReady === 'function') {
                         window.whenSportLifeMapsReady(() => {
                             if (document.getElementById('routeDetailPage') && !document.getElementById('routeDetailPage').classList.contains('hidden')) {
                                 openRouteDetailPageById(act.id);
@@ -2544,7 +2542,7 @@
             const canonical = resolveCanonicalMemberName(memberName);
             if (!canonical) return;
             AVATARES[canonical] = urlOrData;
-            supabaseAvatarsByMember[canonical] = urlOrData;
+            neonAvatarsByMember[canonical] = urlOrData;
 
             const uid = findProfileIdForMember(canonical);
             if (uid && profilesById.has(uid)) {
