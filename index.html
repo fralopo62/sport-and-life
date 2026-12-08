@@ -151,8 +151,8 @@
     <!-- PANTALLA DE ACCESO PRIVADO (PIN ÚNICO) -->
     <div id="pinLockScreen" class="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-4">
         <div class="bg-[#12151C] border sl-card-neon p-8 rounded-2xl max-w-md w-full shadow-2xl text-center space-y-6 relative overflow-hidden">
-            <div class="w-20 h-20 mx-auto rounded-full bg-[#090a0d] border-2 border-[#FC5200]/70 flex items-center justify-center shadow-lg shadow-[#ff1e8a]/25 overflow-hidden">
-                <img src="logo_sport_and_life_2.jpg" alt="Sport & Life" class="w-full h-full rounded-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+            <div class="w-24 h-24 mx-auto rounded-full bg-[#090a0d] border-2 border-[#FC5200]/70 flex items-center justify-center shadow-lg shadow-[#ff1e8a]/25 overflow-hidden">
+                <img src="logo_sport_and_life_2.png" data-fallbacks="logo_sport_and_life_2.jpg,logo_sport_and_life_3.jpg" alt="Sport & Life" class="w-full h-full rounded-full object-cover" onerror="const list=(this.dataset.fallbacks||'').split(',').filter(Boolean); const i=Number(this.dataset.fbIdx||0); if(i<list.length){ this.dataset.fbIdx=String(i+1); this.src=list[i]; } else { this.style.display='none'; this.nextElementSibling.style.display='flex'; }" />
                 <span style="display:none;" class="w-full h-full items-center justify-center bg-gradient-to-br from-[#FC5200] to-[#FF1E8A] text-white font-extrabold text-xl tracking-tight">S&amp;L</span>
             </div>
             <div>
@@ -180,8 +180,8 @@
     <header class="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3 transition-all">
         <div class="max-w-7xl mx-auto flex items-center justify-between">
             <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('dashboard')">
-                <div class="w-12 h-12 rounded-full bg-[#090a0d] border-2 border-[#FC5200]/70 flex items-center justify-center shadow-lg shadow-[#FC5200]/25 overflow-hidden shrink-0">
-                    <img src="logo_sport_and_life_2.jpg" alt="Sport & Life" class="w-full h-full rounded-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                <div class="w-14 h-14 rounded-full bg-[#090a0d] border-2 border-[#FC5200]/70 flex items-center justify-center shadow-lg shadow-[#FC5200]/25 overflow-hidden shrink-0">
+                    <img src="logo_sport_and_life_2.png" data-fallbacks="logo_sport_and_life_2.jpg,logo_sport_and_life_3.jpg" alt="Sport & Life" class="w-full h-full rounded-full object-cover" onerror="const list=(this.dataset.fallbacks||'').split(',').filter(Boolean); const i=Number(this.dataset.fbIdx||0); if(i<list.length){ this.dataset.fbIdx=String(i+1); this.src=list[i]; } else { this.style.display='none'; this.nextElementSibling.style.display='flex'; }" />
                     <span style="display:none;" class="w-full h-full items-center justify-center bg-gradient-to-br from-[#FC5200] to-[#FF1E8A] text-white font-extrabold text-sm tracking-tight">S&amp;L</span>
                 </div>
                 <div>
