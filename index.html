@@ -467,7 +467,6 @@
         }
 
         const CORRECT_PIN = "123456";
-        // Configura aquí o vía ?neon_url=... / setSportLifeNeonConfig(url, key) tu endpoint HTTP de Neon
         const DEFAULT_NEON_API_URL = 'https://sport-and-life-api.k2francisco.workers.dev';
         const DEFAULT_NEON_API_KEY = '';
 
@@ -818,7 +817,8 @@
                         date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}) : 'Hoy',
                         coords: parsedCoords,
                         route_polyline: item.route_polyline || null,
-                        altitudes: item.altitudes || []
+                        altitudes: item.altitudes || [],
+                        splits: Array.isArray(item.splits) ? item.splits : (typeof item.splits === 'string' ? (() => { try { return JSON.parse(item.splits); } catch(e) { return []; } })() : [])
                     };
                 }).filter(act => act.owner.length > 0);
 
@@ -1015,9 +1015,25 @@
                 ? parseFloat((totalDistKm / (effectiveMovingSecs / 3600)).toFixed(1))
                 : 0;
 
+            let accMeters = 0;
+            const trackpoints = coords.map((c, idx) => {
+                if (idx > 0) {
+                    accMeters += haversineDistance(coords[idx - 1].lat, coords[idx - 1].lng, c.lat, c.lng) * 1000;
+                }
+                return {
+                    seq: idx,
+                    latitude: c.lat,
+                    longitude: c.lng,
+                    elevation: Number.isFinite(altitudes[idx]) ? altitudes[idx] : null,
+                    recorded_at: timestamps[idx] ? new Date(timestamps[idx]).toISOString() : null,
+                    distance_from_start: Number(accMeters.toFixed(2))
+                };
+            });
+
             return {
                 coords,
                 altitudes,
+                trackpoints,
                 routeName,
                 distance: parseFloat(totalDistKm.toFixed(2)),
                 elevation: Math.round(totalElevGain),
@@ -1376,9 +1392,25 @@
                 ? new Date(validTimes[0]).toISOString()
                 : new Date().toISOString());
 
+            let accMetersFit = 0;
+            const trackpoints = coords.map((c, idx) => {
+                if (idx > 0) {
+                    accMetersFit += haversineDistance(coords[idx - 1].lat, coords[idx - 1].lng, c.lat, c.lng) * 1000;
+                }
+                return {
+                    seq: idx,
+                    latitude: c.lat,
+                    longitude: c.lng,
+                    elevation: Number.isFinite(altitudes[idx]) ? altitudes[idx] : null,
+                    recorded_at: timestamps[idx] ? new Date(timestamps[idx]).toISOString() : null,
+                    distance_from_start: Number(accMetersFit.toFixed(2))
+                };
+            });
+
             return {
                 coords,
                 altitudes,
+                trackpoints,
                 routeName: '',
                 distance,
                 elevation,
@@ -1386,6 +1418,7 @@
                 totalSeconds,
                 avgSpeed,
                 maxSpeed,
+                startTime,
                 temperature: typeof lastTemp === 'number' ? lastTemp : '--'
             };
         }
@@ -1538,8 +1571,24 @@
                                 }
                             }
 
-                            await neonQuery({ action: 'insert_activity', row: dbRow });
-                            showToast('¡Ruta guardada en Neon!');
+                            const baseApiUrl = neonUrl.replace(/\/+$/, '');
+                            const postResp = await fetch(`${baseApiUrl}/activities`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    ...dbRow,
+                                    trackpoints: Array.isArray(parsed.trackpoints) ? parsed.trackpoints : []
+                                })
+                            });
+                            if (!postResp.ok) {
+                                const errTxt = await postResp.text();
+                                throw new Error(`HTTP ${postResp.status}: ${errTxt}`);
+                            }
+                            const postJson = await postResp.json();
+                            const savedPts = Number(postJson.saved_trackpoints || 0);
+                            showToast(savedPts > 0
+                                ? `¡Ruta y ${savedPts} trackpoints guardados en Neon!`
+                                : '¡Ruta guardada en Neon!');
                             await loadActivitiesFromNeon();
                         } catch(err) {
                             console.error('Error al insertar en Neon activities:', err, newActivity);
@@ -1755,80 +1804,26 @@
             };
         }
 
-        function buildSyntheticTrackpointsFromActivity(act, routeCoords) {
-            const totalKm = Math.max(0.2, Number(act.distance || 0));
-            const baseElev = 40;
-            const gainM = Math.max(0, Number(act.elevation || 0));
-            const avgSpd = Math.max(4, Number(act.avg_speed || 18));
-            const maxSpd = Math.max(avgSpd + 4, Number(act.max_speed || avgSpd * 1.45));
-
-            const altsArr = Array.isArray(act.altitudes) ? act.altitudes.map(Number).filter(v => !isNaN(v)) : [];
-            const coordsArr = Array.isArray(routeCoords) && routeCoords.length > 1 ? routeCoords : null;
-            const sampleCount = Math.max(
-                40,
-                altsArr.length || 0,
-                coordsArr ? Math.min(coordsArr.length, 180) : 0
-            );
-
-            const startMs = act.rawStartTime && !isNaN(Date.parse(act.rawStartTime))
-                ? Date.parse(act.rawStartTime)
-                : Date.now();
-            const durationSec = Math.max(300, Number(act.moving_seconds || act.total_seconds || ((totalKm / avgSpd) * 3600)));
-
-            const synthetic = [];
-            for (let i = 0; i < sampleCount; i++) {
-                const t = sampleCount > 1 ? i / (sampleCount - 1) : 0;
-                const distM = t * totalKm * 1000;
-
-                let ele;
-                if (altsArr.length === sampleCount) {
-                    ele = altsArr[i];
-                } else if (altsArr.length > 1) {
-                    const pos = t * (altsArr.length - 1);
-                    const lo = Math.floor(pos);
-                    const hi = Math.min(altsArr.length - 1, Math.ceil(pos));
-                    const frac = pos - lo;
-                    ele = altsArr[lo] * (1 - frac) + altsArr[hi] * frac;
-                } else {
-                    const wave = Math.sin(t * Math.PI * 2.5) * 0.35 + (1 - Math.cos(t * Math.PI)) * 0.45;
-                    ele = baseElev + Math.max(0, Math.min(1, wave)) * Math.max(12, gainM);
-                }
-
-                const speedWave = 0.5 + 0.5 * Math.sin(t * Math.PI * 3 - 0.6);
-                const spdKmh = Math.max(2, Math.min(maxSpd, avgSpd * 0.78 + speedWave * (maxSpd - avgSpd * 0.78) * 0.72));
-
-                let lat = null, lng = null;
-                if (coordsArr) {
-                    const cIdx = Math.min(coordsArr.length - 1, Math.floor(t * (coordsArr.length - 1)));
-                    lat = coordsArr[cIdx].lat;
-                    lng = coordsArr[cIdx].lng;
-                }
-
-                synthetic.push({
-                    latitude: lat,
-                    longitude: lng,
-                    elevation: Number(ele.toFixed(1)),
-                    distance_from_start: Math.round(distM),
-                    timestamp: new Date(startMs + t * durationSec * 1000).toISOString(),
-                    speed_kmh: Number(spdKmh.toFixed(1)),
-                    speed: Number((spdKmh / 3.6).toFixed(2))
-                });
-            }
-            return synthetic;
-        }
-
         async function fetchTrackpointsForActivity(activityId) {
             if (!activityId) return [];
-            try {
-                const pts = await neonQuery(
-                    'SELECT * FROM activity_trackpoints WHERE activity_id = $1 ORDER BY timestamp ASC',
-                    [activityId]
-                );
-                return Array.isArray(pts) ? pts.map(normalizeTrackpointRow).filter(Boolean) : [];
-            } catch (error) {
-                console.warn('Error leyendo activity_trackpoints en Neon:', error);
-                return [];
+            const tables = [
+                { name: 'trackpoints', orderBy: 'seq ASC, recorded_at ASC' },
+                { name: 'activity_trackpoints', orderBy: 'timestamp ASC' }
+            ];
+            for (const tbl of tables) {
+                try {
+                    const pts = await neonQuery(
+                        `SELECT * FROM ${tbl.name} WHERE activity_id = $1 ORDER BY ${tbl.orderBy}`,
+                        [activityId]
+                    );
+                    if (Array.isArray(pts) && pts.length > 0) {
+                        return pts.map(normalizeTrackpointRow).filter(Boolean);
+                    }
+                } catch (error) {
+                    console.warn(`Error leyendo ${tbl.name} en Neon:`, error);
+                }
             }
+            return [];
         }
 
         async function openRouteDetailPageById(activityId) {
@@ -2257,120 +2252,81 @@
                         });
                     }
                 } else {
-                    const fallbackPts = buildSyntheticTrackpointsFromActivity(act, extractRouteCoords());
-                    lastDetailTrackpoints = fallbackPts;
-                    let accDistKm = 0;
-                    const labels = [];
-                    const elevations = [];
-                    const smoothSpeeds = [];
-
-                    fallbackPts.forEach((pt, i) => {
-                        if (pt.distance_from_start !== null && !isNaN(Number(pt.distance_from_start))) {
-                            accDistKm = Number(pt.distance_from_start) / 1000;
-                        } else if (i > 0) {
-                            accDistKm += (Number(act.distance || 0) / Math.max(1, fallbackPts.length - 1));
-                        }
-                        labels.push(`${accDistKm.toFixed(2)} km`);
-                        elevations.push(Number(pt.elevation));
-                        smoothSpeeds.push(Number(pt.speed_kmh || act.avg_speed || 15));
-                    });
-
-                    const minEle = Math.min(...elevations);
-                    const maxEle = Math.max(...elevations);
-                    const yMin = Math.max(0, Math.floor((minEle - 5) / 5) * 5);
-                    const yMax = Math.max(yMin + 20, Math.ceil((maxEle + 5) / 5) * 5);
-
-                    detailChartInstance = new Chart(ctx, {
-                        type: 'line',
-                        data: {
-                            labels,
-                            datasets: [{
-                                label: 'Altitud (m)',
-                                data: elevations,
-                                borderColor: '#FC5200',
-                                backgroundColor: 'rgba(252, 82, 0, 0.20)',
-                                fill: true,
-                                tension: 0.35,
-                                pointRadius: 0
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: { legend: { display: false } },
-                            scales: {
-                                x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
-                                y: {
-                                    min: yMin,
-                                    max: yMax,
-                                    ticks: {
-                                        color: '#94a3b8',
-                                        maxTicksLimit: 6,
-                                        callback: (val) => `${Math.round(Number(val))} m`
-                                    },
-                                    grid: { color: '#1e293b' }
-                                }
+                    const splits = Array.isArray(act.splits) ? act.splits : [];
+                    if (splits.length > 0) {
+                        const splitLabels = [];
+                        const splitSpeeds = [];
+                        splits.forEach((sp, idx) => {
+                            const kmNum = Number(sp.km ?? sp.split ?? (idx + 1));
+                            const distKm = Number(sp.distance_km ?? sp.distance ?? 1);
+                            const secs = Number(sp.seconds ?? sp.duration_seconds ?? sp.moving_seconds ?? sp.time_seconds ?? 0);
+                            let spd = Number(sp.speed_kmh ?? sp.avg_speed_kmh ?? 0);
+                            if (spd <= 0 && secs > 0 && distKm > 0) {
+                                spd = distKm / (secs / 3600);
                             }
-                        }
-                    });
-
-                    const speedCanvas = document.getElementById('detailSpeedChart');
-                    if (speedCanvas) {
-                        const speedCtx = speedCanvas.getContext('2d');
-                        const maxPlotSpeed = Math.max(...smoothSpeeds, 10);
-                        const ySpeedMax = Math.ceil(maxPlotSpeed / 5) * 5 + 5;
-                        const avgLineValue = Number(act.avg_speed || 0);
-                        if (avgBadge && avgLineValue > 0) {
-                            avgBadge.textContent = `Media: ${avgLineValue.toFixed(1)} km/h`;
-                        }
-                        const speedDatasets = [{
-                            label: 'Velocidad (km/h)',
-                            data: smoothSpeeds,
-                            borderColor: '#FF1E8A',
-                            backgroundColor: 'rgba(255, 30, 138, 0.18)',
-                            fill: true,
-                            tension: 0.5,
-                            pointRadius: 0
-                        }];
-                        if (avgLineValue > 0) {
-                            speedDatasets.push({
-                                label: `Media (${avgLineValue.toFixed(1)} km/h)`,
-                                data: smoothSpeeds.map(() => avgLineValue),
-                                borderColor: '#f97316',
-                                borderWidth: 1.5,
-                                borderDash: [6, 4],
-                                fill: false,
-                                pointRadius: 0
-                            });
-                        }
-                        detailSpeedChartInstance = new Chart(speedCtx, {
-                            type: 'line',
-                            data: { labels, datasets: speedDatasets },
-                            options: {
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                interaction: { mode: 'index', intersect: false },
-                                plugins: {
-                                    legend: {
-                                        display: avgLineValue > 0,
-                                        labels: { color: '#94a3b8', boxWidth: 14, font: { size: 11 } }
-                                    }
-                                },
-                                scales: {
-                                    x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
-                                    y: {
-                                        min: 0,
-                                        max: ySpeedMax,
-                                        ticks: {
-                                            color: '#94a3b8',
-                                            maxTicksLimit: 6,
-                                            callback: (val) => `${Math.round(Number(val))} km/h`
-                                        },
-                                        grid: { color: '#1e293b' }
-                                    }
-                                }
+                            if (spd > 0) {
+                                splitLabels.push(`Km ${kmNum}`);
+                                splitSpeeds.push(Number(spd.toFixed(1)));
                             }
                         });
+
+                        if (splitSpeeds.length > 0) {
+                            const speedCanvas = document.getElementById('detailSpeedChart');
+                            if (speedCanvas) {
+                                const speedCtx = speedCanvas.getContext('2d');
+                                const avgLineValue = Number(act.avg_speed || 0);
+                                if (avgBadge && avgLineValue > 0) {
+                                    avgBadge.textContent = `Media: ${avgLineValue.toFixed(1)} km/h (parciales reales)`;
+                                }
+                                const ySpeedMax = Math.ceil(Math.max(...splitSpeeds, avgLineValue, 10) / 5) * 5 + 5;
+                                const datasets = [{
+                                    label: 'Velocidad por parcial (km/h)',
+                                    data: splitSpeeds,
+                                    borderColor: '#FF1E8A',
+                                    backgroundColor: 'rgba(255, 30, 138, 0.22)',
+                                    fill: true,
+                                    tension: 0.3,
+                                    pointRadius: 4,
+                                    pointBackgroundColor: '#FF1E8A'
+                                }];
+                                if (avgLineValue > 0) {
+                                    datasets.push({
+                                        label: `Media (${avgLineValue.toFixed(1)} km/h)`,
+                                        data: splitSpeeds.map(() => avgLineValue),
+                                        borderColor: '#f97316',
+                                        borderWidth: 1.5,
+                                        borderDash: [6, 4],
+                                        fill: false,
+                                        pointRadius: 0
+                                    });
+                                }
+                                detailSpeedChartInstance = new Chart(speedCtx, {
+                                    type: 'line',
+                                    data: { labels: splitLabels, datasets },
+                                    options: {
+                                        responsive: true,
+                                        maintainAspectRatio: false,
+                                        plugins: {
+                                            legend: { display: true, labels: { color: '#94a3b8', boxWidth: 14, font: { size: 11 } } }
+                                        },
+                                        scales: {
+                                            x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } },
+                                            y: {
+                                                min: 0,
+                                                max: ySpeedMax,
+                                                ticks: { color: '#94a3b8', callback: v => `${Math.round(Number(v))} km/h` },
+                                                grid: { color: '#1e293b' }
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            showToast('Velocidad cargada desde parciales reales; esta actividad antigua no tiene trackpoints de altitud en Neon.');
+                        } else {
+                            showToast('Esta actividad no tiene trackpoints guardados en Neon.');
+                        }
+                    } else {
+                        showToast('Esta actividad no tiene trackpoints guardados en Neon.');
                     }
                 }
             }, 250);
