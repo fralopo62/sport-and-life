@@ -766,7 +766,7 @@
 
         function decodePolylineSafe(encoded) {
             if (!encoded || typeof encoded !== 'string') return [];
-            const clean = encoded.trim().replace(/\\\\/g, '\\');
+            const clean = encoded.trim().replace(/\\/g, '\');
             if (!clean) return [];
 
             if (window.google && google.maps && google.maps.geometry && google.maps.geometry.encoding) {
@@ -805,6 +805,98 @@
             return points;
         }
 
+        function getActivityIdFromUrl() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const id = (params.get('id') || '').trim();
+                return id || null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function clearActivityIdFromUrl() {
+            try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has('id')) {
+                    url.searchParams.delete('id');
+                    window.history.replaceState({}, '', url.toString());
+                }
+            } catch (e) {}
+        }
+
+        function mapRawActivityRow(item, idx = 0, canonicalLabelByUserId = new Map()) {
+            const rawPoly = item.route_polyline || item.polyline || item.summary_polyline || item.encoded_polyline || null;
+            let parsedCoords = Array.isArray(item.coords) ? item.coords : [];
+            if (parsedCoords.length === 0 && rawPoly) {
+                parsedCoords = decodePolylineSafe(rawPoly);
+            }
+
+            const dbGrade = Number(item.max_grade_percentage || item.max_grade || 0);
+            const calculatedGrade = calculateMaxGrade(parsedCoords, item.altitudes);
+            const uid = item.user_id ? String(item.user_id) : '';
+            const resolvedOwner = (uid && canonicalLabelByUserId.get(uid)) || resolveAthleteName(item, profilesById);
+
+            return {
+                id: String(item.id || `local-${idx}`),
+                userId: uid,
+                owner: resolvedOwner,
+                sport: (item.sport || item.sport_type || item.activity_type || item.type || 'Ciclismo').toString().trim(),
+                title: item.title || 'Ruta Ciclismo',
+                distance: Number(item.distance_km || item.distance || 0),
+                duration: formatSecondsToHM(item.moving_seconds || 5400),
+                elapsed_time: formatSecondsToHM(item.total_seconds || item.moving_seconds || 6300),
+                elevation: Number(item.ascent_m || item.elevation || 0),
+                avg_speed: Number(item.avg_speed_kmh || item.avg_speed || 0),
+                max_speed: Number(item.max_speed_kmh || item.max_speed || 0),
+                max_grade: dbGrade > 0 ? dbGrade : calculatedGrade,
+                temperature: item.start_temperature !== undefined && item.start_temperature !== null ? item.start_temperature : '--',
+                rawStartTime: item.start_time || null,
+                date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Hoy',
+                coords: parsedCoords,
+                route_polyline: rawPoly,
+                altitudes: item.altitudes || [],
+                splits: Array.isArray(item.splits) ? item.splits : (typeof item.splits === 'string' ? (() => { try { return JSON.parse(item.splits); } catch (e) { return []; } })() : [])
+            };
+        }
+
+        async function fetchSingleActivityByIdFromNeon(activityId) {
+            if (!activityId) return null;
+            try {
+                const rows = await neonQuery('SELECT * FROM activities WHERE id = $1 LIMIT 1', [activityId]);
+                if (Array.isArray(rows) && rows.length > 0) {
+                    return mapRawActivityRow(rows[0], 0);
+                }
+            } catch (e) {
+                console.warn('No se pudo consultar la actividad por id en Neon:', e);
+            }
+            return null;
+        }
+
+        let __handledDeepLinkActivityId = null;
+
+        async function tryOpenActivityFromUrlParam() {
+            const targetId = getActivityIdFromUrl();
+            if (!targetId || __handledDeepLinkActivityId === targetId) return;
+
+            let act = fetchedActivities.find(a => String(a.id) === String(targetId));
+            if (!act) {
+                act = await fetchSingleActivityByIdFromNeon(targetId);
+                if (act && act.owner) {
+                    fetchedActivities.push(act);
+                    renderActiveAthletesDropdown();
+                    renderRealRanking();
+                    renderFilteredFeed();
+                    updateKpis();
+                }
+            }
+
+            if (act) {
+                __handledDeepLinkActivityId = targetId;
+                openRouteDetailPageById(act.id);
+            }
+        }
+
         async function loadActivitiesFromNeon() {
             try {
                 profilesById = await fetchProfilesMap();
@@ -827,43 +919,13 @@
                     }
                 }
 
-                fetchedActivities = allRows.map((item, idx) => {
-                    const rawPoly = item.route_polyline || item.polyline || item.summary_polyline || item.encoded_polyline || null;
-                    let parsedCoords = Array.isArray(item.coords) ? item.coords : [];
-                    if (parsedCoords.length === 0 && rawPoly) {
-                        parsedCoords = decodePolylineSafe(rawPoly);
-                    }
-
-                    const dbGrade = Number(item.max_grade_percentage || item.max_grade || 0);
-                    const calculatedGrade = calculateMaxGrade(parsedCoords, item.altitudes);
-                    const uid = item.user_id ? String(item.user_id) : '';
-                    const resolvedOwner = (uid && canonicalLabelByUserId.get(uid)) || resolveAthleteName(item, profilesById);
-
-                    return {
-                        id: String(item.id || `local-${idx}`),
-                        userId: uid,
-                        owner: resolvedOwner,
-                        sport: (item.sport || item.sport_type || item.activity_type || item.type || 'Ciclismo').toString().trim(),
-                        title: item.title || 'Ruta Ciclismo',
-                        distance: Number(item.distance_km || item.distance || 0),
-                        duration: formatSecondsToHM(item.moving_seconds || 5400),
-                        elapsed_time: formatSecondsToHM(item.total_seconds || item.moving_seconds || 6300),
-                        elevation: Number(item.ascent_m || item.elevation || 0),
-                        avg_speed: Number(item.avg_speed_kmh || item.avg_speed || 0),
-                        max_speed: Number(item.max_speed_kmh || item.max_speed || 0),
-                        max_grade: dbGrade > 0 ? dbGrade : calculatedGrade,
-                        temperature: item.start_temperature !== undefined && item.start_temperature !== null ? item.start_temperature : '--',
-                        rawStartTime: item.start_time || null,
-                        date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}) : 'Hoy',
-                        coords: parsedCoords,
-                        route_polyline: rawPoly,
-                        altitudes: item.altitudes || [],
-                        splits: Array.isArray(item.splits) ? item.splits : (typeof item.splits === 'string' ? (() => { try { return JSON.parse(item.splits); } catch(e) { return []; } })() : [])
-                    };
-                }).filter(act => act.owner.length > 0);
+                fetchedActivities = allRows
+                    .map((item, idx) => mapRawActivityRow(item, idx, canonicalLabelByUserId))
+                    .filter(act => act.owner.length > 0);
 
                 syncAllAvatarsAcrossUI();
                 updateKpis();
+                await tryOpenActivityFromUrlParam();
 
             } catch(e) {
                 useFallbackData();
@@ -926,8 +988,8 @@
 
             container.innerHTML = activeAthletes.map(([name, count]) => {
                 const avatarUrl = getAvatarForAthlete(name);
-                const safeName = name.replace(/'/g, "\\'");
-                const safeAvatar = avatarUrl.replace(/'/g, "\\'");
+                const safeName = name.replace(/'/g, "\'");
+                const safeAvatar = avatarUrl.replace(/'/g, "\'");
                 return `
                     <button onclick="filterByUser('${safeName}', '${safeAvatar}')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-[#FF5CB0] flex items-center justify-between gap-2">
                         <span class="flex items-center space-x-2 truncate">
@@ -1725,7 +1787,7 @@
             let html = '';
             filtered.forEach((act, index) => {
                 const avatarUrl = getAvatarForAthlete(act.owner, act.userId);
-                const safeId = String(act.id).replace(/'/g, "\\'");
+                const safeId = String(act.id).replace(/'/g, "\'");
 
                 html += `
                     <div class="bg-[#12151C]/95 border sl-card-neon hover:border-[#FC5200]/50 transition-all rounded-2xl overflow-hidden shadow-xl p-5 space-y-3 cursor-pointer" onclick="openRouteDetailPageById('${safeId}')">
@@ -2510,7 +2572,7 @@
         function slugifyFilename(name) {
             return (String(name || 'ruta')
                 .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[̀-ͯ]/g, '')
                 .replace(/[^a-zA-Z0-9_-]+/g, '_')
                 .replace(/^_+|_+$/g, '') || 'ruta');
         }
@@ -2605,7 +2667,8 @@
             }
 
             lines.push('    </trkseg>', '  </trk>', '</gpx>');
-            const blob = new Blob([lines.join('\n')], { type: 'application/gpx+xml;charset=utf-8' });
+            const blob = new Blob([lines.join('
+')], { type: 'application/gpx+xml;charset=utf-8' });
             triggerBlobDownload(blob, `${slugifyFilename(act.title)}.gpx`);
             showToast(`GPX exportado (${points.length} puntos).`);
         }
@@ -2782,7 +2845,10 @@
             showToast(`FIT exportado (${points.length} puntos).`);
         }
 
-        function closeRouteDetailPage() { document.getElementById('routeDetailPage').classList.add('hidden'); }
+        function closeRouteDetailPage() {
+            document.getElementById('routeDetailPage').classList.add('hidden');
+            clearActivityIdFromUrl();
+        }
 
         function openAvatarModal(memberName, imgId) {
             const canonical = resolveCanonicalMemberName(memberName);
