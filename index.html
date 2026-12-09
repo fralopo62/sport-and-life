@@ -67,9 +67,9 @@
 
             const script = document.createElement('script');
             if (savedKey) {
-                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&callback=onSportLifeMapsLoaded`;
+                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&loading=async&callback=onSportLifeMapsLoaded`;
             } else {
-                script.src = `${window.__sportLifeMapsWorkerUrl}?libraries=geometry&v=weekly&callback=onSportLifeMapsLoaded`;
+                script.src = `${window.__sportLifeMapsWorkerUrl}?libraries=geometry&v=weekly&loading=async&callback=onSportLifeMapsLoaded`;
             }
             script.async = true;
             script.defer = true;
@@ -764,6 +764,47 @@
             return '';
         }
 
+        function decodePolylineSafe(encoded) {
+            if (!encoded || typeof encoded !== 'string') return [];
+            const clean = encoded.trim().replace(/\\\\/g, '\\');
+            if (!clean) return [];
+
+            if (window.google && google.maps && google.maps.geometry && google.maps.geometry.encoding) {
+                try {
+                    const decoded = google.maps.geometry.encoding.decodePath(clean);
+                    if (Array.isArray(decoded) && decoded.length > 0) {
+                        return decoded.map(p => ({ lat: p.lat(), lng: p.lng() }));
+                    }
+                } catch (e) {}
+            }
+
+            const points = [];
+            let index = 0, lat = 0, lng = 0;
+            while (index < clean.length) {
+                let b, shift = 0, result = 0;
+                do {
+                    if (index >= clean.length) return points;
+                    b = clean.charCodeAt(index++) - 63;
+                    result |= (b & 0x1f) << shift;
+                    shift += 5;
+                } while (b >= 0x20);
+                lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+
+                shift = 0;
+                result = 0;
+                do {
+                    if (index >= clean.length) return points;
+                    b = clean.charCodeAt(index++) - 63;
+                    result |= (b & 0x1f) << shift;
+                    shift += 5;
+                } while (b >= 0x20);
+                lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+
+                points.push({ lat: lat / 1e5, lng: lng / 1e5 });
+            }
+            return points;
+        }
+
         async function loadActivitiesFromNeon() {
             try {
                 profilesById = await fetchProfilesMap();
@@ -787,12 +828,10 @@
                 }
 
                 fetchedActivities = allRows.map((item, idx) => {
-                    let parsedCoords = item.coords || [];
-                    if (parsedCoords.length === 0 && item.route_polyline && window.google && google.maps && google.maps.geometry) {
-                        try {
-                            const decoded = google.maps.geometry.encoding.decodePath(item.route_polyline);
-                            parsedCoords = decoded.map(p => ({ lat: p.lat(), lng: p.lng() }));
-                        } catch(e) {}
+                    const rawPoly = item.route_polyline || item.polyline || item.summary_polyline || item.encoded_polyline || null;
+                    let parsedCoords = Array.isArray(item.coords) ? item.coords : [];
+                    if (parsedCoords.length === 0 && rawPoly) {
+                        parsedCoords = decodePolylineSafe(rawPoly);
                     }
 
                     const dbGrade = Number(item.max_grade_percentage || item.max_grade || 0);
@@ -817,7 +856,7 @@
                         rawStartTime: item.start_time || null,
                         date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}) : 'Hoy',
                         coords: parsedCoords,
-                        route_polyline: item.route_polyline || null,
+                        route_polyline: rawPoly,
                         altitudes: item.altitudes || [],
                         splits: Array.isArray(item.splits) ? item.splits : (typeof item.splits === 'string' ? (() => { try { return JSON.parse(item.splits); } catch(e) { return []; } })() : [])
                     };
@@ -1735,17 +1774,17 @@
 
                     try {
                         let routeCoords = [];
-                        if (act.route_polyline && google.maps.geometry) {
-                            try {
-                                const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
-                                routeCoords = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
-                            } catch(e) {}
+                        if (act.route_polyline) {
+                            routeCoords = decodePolylineSafe(act.route_polyline);
                         }
-                        if (routeCoords.length === 0 && act.coords && act.coords.length > 0) {
-                            routeCoords = act.coords.map(pt => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
+                        if (routeCoords.length === 0 && Array.isArray(act.coords) && act.coords.length > 0) {
+                            routeCoords = act.coords
+                                .map(pt => ({ lat: Number(pt.lat), lng: Number(pt.lng) }))
+                                .filter(pt => Number.isFinite(pt.lat) && Number.isFinite(pt.lng));
                         }
-                        if (routeCoords.length === 0) {
-                            routeCoords = [{lat: 37.5488, lng: -5.8715}, {lat: 37.5600, lng: -5.8550}];
+                        if (routeCoords.length < 2) {
+                            container.innerHTML = `<div class="p-4 text-center text-slate-500">Sin trazado GPS guardado (${act.distance} km)</div>`;
+                            return;
                         }
 
                         const miniMap = new google.maps.Map(container, {
@@ -1914,15 +1953,14 @@
             setTimeout(async () => {
                 const mapContainer = document.getElementById('googleDetailMap');
 
+
+
                 const extractRouteCoords = () => {
                     let coordsOut = [];
-                    if (act.route_polyline && window.google && google.maps && google.maps.geometry) {
-                        try {
-                            const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
-                            coordsOut = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
-                        } catch(e) {}
+                    if (act.route_polyline) {
+                        coordsOut = decodePolylineSafe(act.route_polyline);
                     }
-                    if (coordsOut.length === 0 && act.coords && Array.isArray(act.coords) && act.coords.length > 0) {
+                    if (coordsOut.length === 0 && Array.isArray(act.coords) && act.coords.length > 0) {
                         coordsOut = act.coords.map(pt => {
                             if (typeof pt === 'object' && pt.lat !== undefined && pt.lng !== undefined) {
                                 return { lat: Number(pt.lat), lng: Number(pt.lng) };
@@ -1931,17 +1969,12 @@
                                 return { lat: Number(pt[0]), lng: Number(pt[1]) };
                             }
                             return null;
-                        }).filter(pt => pt && !isNaN(pt.lat) && !isNaN(pt.lng));
+                        }).filter(pt => pt && Number.isFinite(pt.lat) && Number.isFinite(pt.lng));
                     }
-                    if (coordsOut.length === 0) {
-                        coordsOut = [
-                            {lat: 37.5488, lng: -5.8715},
-                            {lat: 37.5600, lng: -5.8550},
-                            {lat: 37.5800, lng: -5.8300},
-                            {lat: 37.5500, lng: -5.8100},
-                            {lat: 37.5300, lng: -5.8450},
-                            {lat: 37.5488, lng: -5.8715}
-                        ];
+                    if (coordsOut.length === 0 && lastDetailTrackpoints.length > 0) {
+                        coordsOut = lastDetailTrackpoints
+                            .filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude))
+                            .map(p => ({ lat: p.latitude, lng: p.longitude }));
                     }
                     return coordsOut;
                 };
@@ -2027,6 +2060,9 @@
                 } else {
                     try {
                         const routeCoords = extractRouteCoords();
+                        if (routeCoords.length < 2) {
+                            mapContainer.innerHTML = `<div class="p-6 text-center text-slate-400">Esta actividad no tiene coordenadas GPS guardadas en Neon.</div>`;
+                        } else {
                         const mapOptions = {
                             zoom: 13,
                             center: routeCoords[0],
@@ -2052,6 +2088,7 @@
                         const bounds = new google.maps.LatLngBounds();
                         routeCoords.forEach(coord => bounds.extend(coord));
                         googleMapInstance.fitBounds(bounds);
+                        }
                     } catch(e) {
                         renderRouteFallbackCanvas(true);
                     }
@@ -2322,17 +2359,22 @@
                         lastDetailTrackpoints = savedPts;
                         let accKm = 0;
                         const eLabels = [];
-                        const eVals = [];
+                        const rawEVals = [];
                         savedPts.forEach((pt, idx) => {
                             if (idx > 0) {
                                 accKm += haversineDistance(savedPts[idx - 1].latitude, savedPts[idx - 1].longitude, pt.latitude, pt.longitude);
                             }
                             eLabels.push(`${accKm.toFixed(2)} km`);
-                            eVals.push(Number(pt.elevation));
+                            rawEVals.push(Number(pt.elevation));
+                        });
+                        const eVals = rawEVals.map((v, i, arr) => {
+                            const prev = arr[Math.max(0, i - 1)];
+                            const next = arr[Math.min(arr.length - 1, i + 1)];
+                            return Number(((prev + v * 2 + next) / 4).toFixed(1));
                         });
                         const minE = Math.min(...eVals);
                         const maxE = Math.max(...eVals);
-                        const padE = Math.max(2, (maxE - minE) * 0.1);
+                        const padE = Math.max(4, (maxE - minE) * 0.15);
                         detailChartInstance = new Chart(ctx, {
                             type: 'line',
                             data: {
@@ -2500,11 +2542,8 @@
             }
 
             let coordsOut = [];
-            if (act.route_polyline && window.google && google.maps && google.maps.geometry) {
-                try {
-                    const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
-                    coordsOut = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
-                } catch (e) {}
+            if (act.route_polyline) {
+                coordsOut = decodePolylineSafe(act.route_polyline);
             }
             if (coordsOut.length === 0 && Array.isArray(act.coords) && act.coords.length > 0) {
                 coordsOut = act.coords.map(pt => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
