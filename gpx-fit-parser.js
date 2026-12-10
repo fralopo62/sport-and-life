@@ -32,7 +32,7 @@ function calculateMaxGrade(coords, altitudes) {
 
 function decodePolylineSafe(encoded) {
     if (!encoded || typeof encoded !== 'string') return [];
-    const clean = encoded.trim().replace(/\\/g, '\');
+    const clean = encoded.trim().replace(/\\/g, '\\\\');
     if (!clean) return [];
 
     if (window.google && google.maps && google.maps.geometry && google.maps.geometry.encoding) {
