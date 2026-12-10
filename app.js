@@ -1047,6 +1047,23 @@ async function persistElevationTrackpointsToNeon(activityId, act, elevSamples) {
     return tps.map(normalizeTrackpointRow).filter(Boolean);
 }
 
+function smoothSeriesTriangular(arr, radiusDivisor = 24, minR = 4, maxR = 14) {
+    if (!Array.isArray(arr) || arr.length <= 2) return arr.slice();
+    const r = Math.min(maxR, Math.max(minR, Math.floor(arr.length / radiusDivisor)));
+    return arr.map((_, idx) => {
+        const start = Math.max(0, idx - r);
+        const end = Math.min(arr.length - 1, idx + r);
+        let weightedSum = 0;
+        let totalWeight = 0;
+        for (let k = start; k <= end; k++) {
+            const w = (r + 1) - Math.abs(k - idx);
+            weightedSum += arr[k] * w;
+            totalWeight += w;
+        }
+        return weightedSum / totalWeight;
+    });
+}
+
 async function openRouteDetailPageById(activityId) {
     const targetId = String(activityId);
     const act = fetchedActivities.find(a => String(a.id) === targetId)
@@ -1269,23 +1286,26 @@ async function openRouteDetailPageById(activityId) {
             const maxEle = Math.max(...elevations);
             const rawSpan = maxEle - minEle;
 
-            let yMin = minEle;
-            let yMax = maxEle;
-            let plotElevations = elevations;
+            // Suavizado progresivo para eliminar picos y escalones bruscos del GPS/altímetro
+            const pass1 = smoothSeriesTriangular(elevations, 22, 4, 12);
+            const plotElevations = smoothSeriesTriangular(pass1, 28, 3, 9).map(v => Number(v.toFixed(1)));
 
-            if (rawSpan < 3) {
-                const center = (minEle + maxEle) / 2;
+            const smoothMin = Math.min(...plotElevations);
+            const smoothMax = Math.max(...plotElevations);
+            const smoothSpan = smoothMax - smoothMin;
+
+            let yMin;
+            let yMax;
+            if (rawSpan < 4 || smoothSpan < 4) {
+                const center = (smoothMin + smoothMax) / 2;
                 const minBand = 40;
                 yMin = Math.max(0, Math.floor((center - minBand / 2) / 5) * 5);
                 yMax = yMin + minBand;
-
-                plotElevations = elevations.map((_, idx, arr) => {
-                    const start = Math.max(0, idx - 7);
-                    const end = Math.min(arr.length - 1, idx + 7);
-                    let sum = 0;
-                    for (let k = start; k <= end; k++) sum += arr[k];
-                    return Number((sum / (end - start + 1)).toFixed(2));
-                });
+            } else {
+                const pad = Math.max(4, smoothSpan * 0.22);
+                yMin = Math.max(0, Math.floor((smoothMin - pad) / 5) * 5);
+                yMax = Math.ceil((smoothMax + pad) / 5) * 5;
+                if (yMax <= yMin) yMax = yMin + 10;
             }
 
             const effectiveSpan = yMax - yMin;
@@ -1300,7 +1320,7 @@ async function openRouteDetailPageById(activityId) {
                         borderColor: '#FC5200',
                         backgroundColor: 'rgba(252, 82, 0, 0.20)',
                         fill: true,
-                        tension: 0.35,
+                        tension: 0.42,
                         pointRadius: 0
                     }]
                 },
@@ -1375,25 +1395,9 @@ async function openRouteDetailPageById(activityId) {
                     rawSpeeds.push(Math.max(0, Math.min(110, Number(spd || 0))));
                 });
 
-                function triangularSmoothPass(arr, radiusDivisor, minR, maxR) {
-                    const r = Math.min(maxR, Math.max(minR, Math.floor(arr.length / radiusDivisor)));
-                    return arr.map((_, idx) => {
-                        const start = Math.max(0, idx - r);
-                        const end = Math.min(arr.length - 1, idx + r);
-                        let weightedSum = 0;
-                        let totalWeight = 0;
-                        for (let k = start; k <= end; k++) {
-                            const w = (r + 1) - Math.abs(k - idx);
-                            weightedSum += arr[k] * w;
-                            totalWeight += w;
-                        }
-                        return weightedSum / totalWeight;
-                    });
-                }
-
-                const p1 = triangularSmoothPass(rawSpeeds, 22, 8, 18);
-                const p2 = triangularSmoothPass(p1, 26, 7, 15);
-                const smoothSpeeds = triangularSmoothPass(p2, 32, 5, 12).map(v => Number(v.toFixed(1)));
+                const p1 = smoothSeriesTriangular(rawSpeeds, 22, 8, 18);
+                const p2 = smoothSeriesTriangular(p1, 26, 7, 15);
+                const smoothSpeeds = smoothSeriesTriangular(p2, 32, 5, 12).map(v => Number(v.toFixed(1)));
 
                 const maxPlotSpeed = Math.max(...smoothSpeeds, 10);
                 const ySpeedMax = Math.ceil(maxPlotSpeed / 5) * 5 + 5;
@@ -1488,14 +1492,10 @@ async function openRouteDetailPageById(activityId) {
                     eLabels.push(`${accKm.toFixed(2)} km`);
                     rawEVals.push(Number(pt.elevation));
                 });
-                const eVals = rawEVals.map((v, i, arr) => {
-                    const prev = arr[Math.max(0, i - 1)];
-                    const next = arr[Math.min(arr.length - 1, i + 1)];
-                    return Number(((prev + v * 2 + next) / 4).toFixed(1));
-                });
+                const eVals = smoothSeriesTriangular(rawEVals, 20, 3, 8).map(v => Number(v.toFixed(1)));
                 const minE = Math.min(...eVals);
                 const maxE = Math.max(...eVals);
-                const padE = Math.max(4, (maxE - minE) * 0.15);
+                const padE = Math.max(5, (maxE - minE) * 0.22);
                 detailChartInstance = new Chart(ctx, {
                     type: 'line',
                     data: {
@@ -1506,7 +1506,7 @@ async function openRouteDetailPageById(activityId) {
                             borderColor: '#FC5200',
                             backgroundColor: 'rgba(252, 82, 0, 0.20)',
                             fill: true,
-                            tension: 0.35,
+                            tension: 0.42,
                             pointRadius: 0
                         }]
                     },
