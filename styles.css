@@ -1,0 +1,46 @@
+:root {
+    --sl-neon-orange: #FC5200;
+    --sl-neon-orange-bright: #FF6A1A;
+    --sl-neon-pink: #FF1E8A;
+    --sl-neon-pink-soft: #FF5CB0;
+    --sl-bg-deep: #090A0D;
+    --sl-bg-surface: #12151C;
+}
+
+body {
+    font-family: 'Inter', sans-serif;
+    background-color: #090A0D;
+    color: #f8fafc;
+    background-image:
+        radial-gradient(circle at 12% 8%, rgba(252, 82, 0, 0.14), transparent 36%),
+        radial-gradient(circle at 88% 14%, rgba(255, 30, 138, 0.13), transparent 38%);
+}
+
+.sl-brand-gradient {
+    background-image: linear-gradient(90deg, #FC5200 0%, #FF6A1A 48%, #FF1E8A 100%);
+}
+
+.sl-btn-neon {
+    background-image: linear-gradient(135deg, #FC5200 0%, #FF1E8A 100%);
+    box-shadow: 0 0 18px rgba(252, 82, 0, 0.35), 0 0 26px rgba(255, 30, 138, 0.22);
+}
+
+.sl-btn-neon:hover {
+    filter: brightness(1.08);
+    box-shadow: 0 0 22px rgba(252, 82, 0, 0.5), 0 0 32px rgba(255, 30, 138, 0.35);
+}
+
+.sl-card-neon {
+    border-color: rgba(252, 82, 0, 0.22);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.sl-card-neon:hover {
+    border-color: rgba(255, 30, 138, 0.55);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 20px rgba(252, 82, 0, 0.16);
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0f172a; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #475569; }

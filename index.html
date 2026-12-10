@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sport & Life - Panel Familiar</title>
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Chart.js para Estadísticas y Altimetría -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Google Maps API Oficial (vía Cloudflare Worker por defecto, o localStorage / ?maps_key=) -->
+    <script>
+        window.__sportLifeMapsWorkerUrl = 'https://teamtracker-maps.k2francisco.workers.dev';
+        window.__sportLifeMapsReady = false;
+        window.__sportLifeMapsListeners = [];
+        window.onSportLifeMapsLoaded = function() {
+            window.__sportLifeMapsReady = true;
+            const list = window.__sportLifeMapsListeners.splice(0, window.__sportLifeMapsListeners.length);
+            list.forEach(fn => {
+                try { fn(); } catch (err) {}
+            });
+        };
+        window.__sportLifeMapsAuthFailed = false;
+        window.gm_authFailure = function() {
+            window.__sportLifeMapsAuthFailed = true;
+            const detailMapEl = document.getElementById('googleDetailMap');
+            if (detailMapEl && typeof window.__renderLastDetailRouteFallback === 'function') {
+                window.__renderLastDetailRouteFallback(true);
+            }
+        };
+        window.whenSportLifeMapsReady = function(cb) {
+            if (window.google && window.google.maps && !window.__sportLifeMapsAuthFailed) {
+                cb();
+                return;
+            }
+            window.__sportLifeMapsListeners.push(cb);
+        };
+
+        (function() {
+            const MAPS_STORAGE_KEY = 'sportlife_maps_key';
+            let savedKey = '';
+            try {
+                savedKey = (localStorage.getItem(MAPS_STORAGE_KEY) || '').trim();
+            } catch (e) {}
+
+            if (savedKey === 'TU_CLAVE_DE_GOOGLE_MAPS') {
+                savedKey = '';
+                try {
+                    localStorage.removeItem(MAPS_STORAGE_KEY);
+                } catch (e) {}
+            }
+
+            if (!savedKey) {
+                const params = new URLSearchParams(window.location.search);
+                const urlKey = (params.get('maps_key') || '').trim();
+                if (urlKey && urlKey !== 'TU_CLAVE_DE_GOOGLE_MAPS') {
+                    savedKey = urlKey;
+                    try {
+                        localStorage.setItem(MAPS_STORAGE_KEY, savedKey);
+                    } catch (e) {}
+                }
+            }
+
+            const script = document.createElement('script');
+            if (savedKey) {
+                script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(savedKey)}&libraries=geometry&loading=async&callback=onSportLifeMapsLoaded`;
+            } else {
+                script.src = `${window.__sportLifeMapsWorkerUrl}?libraries=geometry&v=weekly&loading=async&callback=onSportLifeMapsLoaded`;
+            }
+            script.async = true;
+            script.defer = true;
+            document.head.appendChild(script);
+        })();
+    </script>
+
+    <!-- Iconos FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Fuentes Google Fonts (Inter) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            green: '#10b981',
+                            lime: '#84cc16',
+                            cyan: '#06b6d4',
+                            orange: '#f97316',
+                            darkBg: '#0b0f19',
+                            cardBg: '#1e293b',
+                            border: '#334155'
+                        }
+                    },
+                    fontFamily: { sans: ['Inter', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+
+    <!-- Estilos personalizados Sport & Life -->
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-[#FC5200] selection:text-white">
+
+    <!-- PANTALLA DE ACCESO PRIVADO (PIN ÚNICO) -->
+    <div id="pinLockScreen" class="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-4">
+        <div class="bg-[#12151C] border sl-card-neon p-8 rounded-2xl max-w-md w-full shadow-2xl text-center space-y-6 relative overflow-hidden">
+            <div class="w-24 h-24 mx-auto rounded-full bg-white border-2 border-[#FC5200]/80 flex items-center justify-center shadow-lg shadow-[#ff1e8a]/25 overflow-hidden">
+                <img src="./logo_sport_and_life_2.png" alt="Sport & Life" class="w-full h-full rounded-full object-cover scale-110" onerror="if(!this.dataset.retried){ this.dataset.retried='1'; this.src='logo_sport_and_life_2.png?v='+Date.now(); }" />
+            </div>
+            <div>
+                <h2 class="text-2xl font-extrabold text-slate-100">Acceso Privado Familiar</h2>
+                <p class="text-xs text-slate-400 mt-1">Introduce el PIN de 6 dígitos para acceder a Sport & Life</p>
+            </div>
+            <div class="my-4">
+                <input type="password" id="singlePinInput" maxlength="6" placeholder="••••••" class="w-full h-14 text-center text-3xl font-bold tracking-widest bg-slate-950 border border-slate-700 rounded-xl text-[#FF6A1A] focus:border-[#FF1E8A] focus:outline-none transition-all shadow-inner" onkeydown="handlePinKeydown(event)">
+            </div>
+            <p id="pinError" class="text-xs text-rose-400 h-4 font-medium hidden">PIN incorrecto (Predeterminado: 123456)</p>
+            <button onclick="verifyPin()" class="w-full py-3 rounded-xl sl-btn-neon text-white font-bold transition-all shadow-lg shadow-[#FC5200]/25">
+                Desbloquear Panel
+            </button>
+            <p class="text-[11px] text-slate-500">PIN de prueba: <span class="text-slate-300 font-mono">123456</span></p>
+        </div>
+    </div>
+
+    <!-- Toast Notificaciones -->
+    <div id="toastNotification" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 bg-slate-900 border border-[#FF1E8A]/50 text-slate-100 px-4 py-3 rounded-xl shadow-2xl flex items-center space-x-3 pointer-events-none">
+        <i id="toastIcon" class="fa-solid fa-circle-check text-[#FF6A1A] text-lg"></i>
+        <span id="toastMessage" class="text-sm font-medium">Operación realizada con éxito</span>
+    </div>
+
+    <!-- BARRA SUPERIOR -->
+    <header class="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3 transition-all">
+        <div class="max-w-7xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('dashboard')">
+                <div class="w-12 h-12 rounded-full bg-white border-2 border-[#FC5200]/80 flex items-center justify-center shadow-lg shadow-[#FC5200]/25 overflow-hidden shrink-0">
+                    <img src="./logo_sport_and_life_2.png" alt="Sport & Life" class="w-full h-full rounded-full object-cover scale-110" onerror="if(!this.dataset.retried){ this.dataset.retried='1'; this.src='logo_sport_and_life_2.png?v='+Date.now(); }" />
+                </div>
+                <div>
+                    <span class="text-xl font-extrabold tracking-tight bg-gradient-to-r from-[#FC5200] via-[#FF6A1A] to-[#FF1E8A] bg-clip-text text-transparent">Sport & Life</span>
+                    <span class="hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-[#FF6A1A] border border-slate-700 inline-flex items-center gap-1.5">
+                        <span id="neonStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Neon DB
+                    </span>
+                </div>
+            </div>
+
+            <!-- Navegación por Pestañas -->
+            <nav class="hidden md:flex items-center space-x-1 lg:space-x-2 bg-slate-950/60 p-1.5 rounded-xl border border-slate-800/80">
+                <button id="nav-dashboard" onclick="switchTab('dashboard')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center space-x-2 sl-btn-neon text-white shadow-md">
+                    <i class="fa-solid fa-house"></i><span>Muro de Actividades</span>
+                </button>
+                <button id="nav-segments" onclick="switchTab('segments')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-route"></i><span>Segmentos</span>
+                </button>
+                <button id="nav-stats" onclick="switchTab('stats')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-chart-column"></i><span>Estadísticas</span>
+                </button>
+                <button id="nav-bikes" onclick="switchTab('bikes')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-wrench"></i><span>Garaje / Material</span>
+                </button>
+            </nav>
+
+            <!-- Selector de Miembro Activo -->
+            <div class="flex items-center space-x-3">
+                <div class="relative inline-block">
+                    <button id="userDropdownBtn" onclick="toggleUserDropdown()" class="flex items-center space-x-2.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 px-3 py-1.5 rounded-xl transition-all">
+                        <img id="activeAvatar" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" alt="Avatar" class="w-7 h-7 rounded-full object-cover ring-2 ring-[#FF1E8A]/60">
+                        <span id="activeUserName" class="text-sm font-medium text-slate-200 hidden sm:inline">Toda la familia</span>
+                        <i class="fa-solid fa-chevron-down text-xs text-slate-400 ml-1"></i>
+                    </button>
+                    <div id="userDropdown" class="hidden absolute right-0 mt-2 w-64 bg-[#12151C] border sl-card-neon rounded-xl shadow-2xl py-2 z-50">
+                        <div class="px-3 py-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Deportista Activo</div>
+                        <button onclick="filterByUser('Toda la familia', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-[#FF5CB0] flex items-center space-x-2">
+                            <i class="fa-solid fa-users text-xs text-[#FF6A1A]"></i><span>Toda la familia</span>
+                        </button>
+                        <div class="border-t border-slate-800 my-1"></div>
+                        <div id="userDropdownMembers"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenedor Principal -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 lg:px-8 py-6 space-y-8">
+
+        <!-- ==================== MURO DE ACTIVIDADES ==================== -->
+        <div id="section-dashboard" class="tab-content space-y-6">
+
+            <!-- Tarjetas KPI Superior -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="bg-[#12151C]/95 border sl-card-neon p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Distancia Mensual</p>
+                    <h3 class="text-2xl font-extrabold text-[#FF6A1A] mt-1" id="kpiMonthDistance">0.0 <span class="text-sm font-normal text-slate-300">km</span></h3>
+                </div>
+                <div class="bg-[#12151C]/95 border sl-card-neon p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Desnivel Positivo</p>
+                    <h3 class="text-2xl font-extrabold text-[#FF1E8A] mt-1" id="kpiTotalElevation">0 <span class="text-sm font-normal text-slate-300">m</span></h3>
+                </div>
+                <div class="bg-[#12151C]/95 border sl-card-neon p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Actividades Totales</p>
+                    <h3 class="text-2xl font-extrabold text-orange-400 mt-1" id="kpiTotalActivities">0 <span class="text-sm font-normal text-slate-300">rutas</span></h3>
+                </div>
+                <div class="bg-[#12151C]/95 border sl-card-neon p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Estado Base de Datos</p>
+                    <h3 class="text-xl font-extrabold text-amber-400 mt-1" id="neonKpiStatus">Conectando...</h3>
+                </div>
+            </div>
+
+            <!-- Feed y Columna Lateral -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+
+                <!-- Feed de Actividades (Izquierda) -->
+                <div class="lg:col-span-2 space-y-4" id="activitiesFeed">
+                    <div class="text-center py-10 text-slate-500">Cargando actividades desde Neon...</div>
+                </div>
+
+                <!-- Columna Lateral (Derecha) -->
+                <div class="space-y-6">
+
+                    <!-- BOTÓN CARGAR RUTA COMPACTO CON IDENTIDAD DE DISPOSITIVO -->
+                    <div class="bg-[#12151C] border sl-card-neon hover:border-[#FF1E8A]/50 p-4 rounded-2xl transition-all shadow-xl space-y-3">
+                        <input type="file" id="gpxFileInput" accept=".gpx,.fit" class="hidden" onchange="uploadRouteToNeon(this)">
+                        <div class="flex items-center space-x-3.5 cursor-pointer group" onclick="triggerFileUpload()">
+                            <div class="w-11 h-11 rounded-xl bg-[#FC5200]/15 text-[#FF6A1A] flex items-center justify-center border border-[#FC5200]/30 group-hover:bg-lime-500 group-hover:text-slate-950 transition-all shrink-0">
+                                <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-slate-100 text-sm">Cargar Ruta (.GPX / .FIT)</h4>
+                                <p class="text-[11px] text-slate-400">Procesar e importar GPS a la app</p>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+                            <span class="text-slate-400 font-medium">Subiendo rutas como:</span>
+                            <span id="lockedUploadOwnerLabel" class="text-[#FF6A1A] font-bold">Francisco López</span>
+                        </div>
+                    </div>
+
+                    <!-- Ranking Mensual Familiar -->
+                    <div class="bg-[#12151C]/95 border sl-card-neon rounded-2xl p-5 shadow-xl space-y-4">
+                        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                            <h3 class="font-bold text-slate-100 flex items-center gap-2">
+                                <i class="fa-solid fa-trophy text-amber-400"></i> Ranking Mensual
+                            </h3>
+                            <span class="text-[11px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded font-medium">Real</span>
+                        </div>
+                        <div class="space-y-3" id="realRankingList">
+                            <p class="text-xs text-slate-500 text-center py-4">Cargando ranking...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== SEGMENTOS ==================== -->
+        <div id="section-segments" class="tab-content hidden space-y-6">
+            <div class="flex justify-between items-center bg-[#12151C] border sl-card-neon p-6 rounded-2xl">
+                <div>
+                    <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-route text-[#FF1E8A]"></i> Segmentos Familiares</h2>
+                    <p class="text-xs text-slate-400 mt-1">Sincroniza y cronometra tramos específicos en tus rutas de Neon.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== ESTADÍSTICAS ==================== -->
+        <div id="section-stats" class="tab-content hidden space-y-6">
+            <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-chart-line text-[#FF6A1A]"></i> Estadísticas Anuales</h2>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl">
+                    <h3 class="font-bold text-slate-200 text-sm mb-4">Progreso Mensual de Distancia (km)</h3>
+                    <div class="h-64"><canvas id="chart-km-monthly"></canvas></div>
+                </div>
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl">
+                    <h3 class="font-bold text-slate-200 text-sm mb-4">Reparto de Desnivel Positivo (m)</h3>
+                    <div class="h-64 flex justify-center"><canvas id="chart-elevation-pie"></canvas></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== GARAJE / MATERIAL ==================== -->
+        <div id="section-bikes" class="tab-content hidden space-y-8">
+            <div class="flex justify-between items-center bg-[#12151C] border sl-card-neon p-6 rounded-2xl shadow-xl">
+                <div>
+                    <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2">
+                        <i class="fa-solid fa-wrench text-orange-400"></i> Garaje Familiar
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">Edita y actualiza el material y bicicletas del equipo.</p>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-francisco" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-[#FC5200]/80 mb-3 shadow-md">
+                    <button data-avatar-owner="Francisco López" onclick="openAvatarModal('Francisco López', 'avatar-francisco')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-[#FF6A1A] p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Francisco López"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Francisco López</h4>
+                    <span class="text-[11px] bg-[#FC5200]/15 text-[#FF6A1A] px-3 py-1 rounded-full font-semibold border border-[#FC5200]/30 mt-2">Carretera / Admin</span>
+                </div>
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-ana" src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-cyan-400/80 mb-3 shadow-md">
+                    <button data-avatar-owner="Ana María Gil" onclick="openAvatarModal('Ana María Gil', 'avatar-ana')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-[#FF1E8A] p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Ana María Gil"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Ana María Gil</h4>
+                    <span class="text-[11px] bg-cyan-500/10 text-[#FF1E8A] px-3 py-1 rounded-full font-semibold border border-cyan-500/20 mt-2">MTB & Gravel</span>
+                </div>
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-marina" src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-orange-400/80 mb-3 shadow-md">
+                    <button data-avatar-owner="Marina López" onclick="openAvatarModal('Marina López', 'avatar-marina')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-orange-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Marina López"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Marina López</h4>
+                    <span class="text-[11px] bg-orange-500/10 text-orange-400 px-3 py-1 rounded-full font-semibold border border-orange-500/20 mt-2">Sprint & Urbana</span>
+                </div>
+                <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-philipp" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-purple-400/80 mb-3 shadow-md">
+                    <button data-avatar-owner="Philipp Singer" onclick="openAvatarModal('Philipp Singer', 'avatar-philipp')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-purple-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner transition-all" title="Cambiar avatar de Philipp Singer"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Philipp Singer</h4>
+                    <span class="text-[11px] bg-purple-500/10 text-purple-400 px-3 py-1 rounded-full font-semibold border border-purple-500/20 mt-2">Enduro & Ruta</span>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Modal Avatar -->
+    <div id="avatarModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md hidden flex items-center justify-center p-4">
+        <div class="bg-[#12151C] border sl-card-neon rounded-2xl max-w-md w-full shadow-2xl space-y-5 p-6">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 id="avatarModalTitle" class="text-base font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-camera text-[#FF6A1A]"></i> Cambiar Avatar</h3>
+                <button onclick="closeAvatarModal()" class="text-slate-400 hover:text-slate-100"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="space-y-4 text-xs">
+                <div class="space-y-2">
+                    <label class="block text-slate-400 font-semibold">Enlace web de la nueva imagen:</label>
+                    <input type="text" id="newAvatarUrlInput" placeholder="https://..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-[#FF1E8A]">
+                </div>
+                <div class="space-y-2 pt-1 border-t border-slate-800/80">
+                    <label class="block text-slate-400 font-semibold">O elegir foto desde el dispositivo:</label>
+                    <input type="file" id="newAvatarFileInput" accept="image/*" onchange="handleAvatarFileChange(this)" class="block w-full text-slate-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-[#FF6A1A] hover:file:bg-slate-700 cursor-pointer">
+                    <p id="avatarFileStatus" class="text-[11px] text-slate-500">Se guarda localmente en este navegador para tu perfil activo.</p>
+                </div>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2">
+                <button type="button" onclick="resetCurrentAvatar()" class="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-amber-300 font-semibold text-xs border border-slate-700 transition-all">
+                    <i class="fa-solid fa-rotate-left mr-1"></i> Restablecer
+                </button>
+                <div class="flex gap-2">
+                    <button onclick="closeAvatarModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs hover:bg-slate-700">Cancelar</button>
+                    <button onclick="saveNewAvatar()" class="px-5 py-2 rounded-xl sl-btn-neon text-white font-bold text-xs shadow-lg shadow-[#FC5200]/25">Guardar Foto</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PÁGINA DETALLADA DE RUTA (GOOGLE MAPS CLÁSICO) -->
+    <div id="routeDetailPage" class="fixed inset-0 z-50 bg-[#0b0f19] hidden overflow-y-auto">
+        <div class="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+                <button onclick="closeRouteDetailPage()" class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs px-4 py-2 rounded-xl font-bold transition-all flex items-center gap-2">
+                    <i class="fa-solid fa-arrow-left"></i> Volver al Muro
+                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="downloadCurrentRouteGPX()" class="bg-slate-900 hover:bg-slate-800 border border-[#FC5200]/50 text-[#FF6A1A] text-xs px-3.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-export"></i> Descargar GPX
+                    </button>
+                    <button type="button" onclick="downloadCurrentRouteFIT()" class="bg-slate-900 hover:bg-slate-800 border border-[#FF1E8A]/45 text-[#FF1E8A] text-xs px-3.5 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5">
+                        <i class="fa-solid fa-download"></i> Descargar FIT
+                    </button>
+                    <span class="hidden sm:inline-block text-xs text-[#FF6A1A] font-mono bg-slate-900 px-3 py-1 rounded-full border border-slate-800">Vista Detallada de Actividad</span>
+                </div>
+            </div>
+
+            <div class="bg-[#12151C] border sl-card-neon p-6 rounded-2xl space-y-4">
+                <div>
+                    <h1 id="detailTitle" class="text-2xl lg:text-3xl font-extrabold text-slate-100"></h1>
+                    <p id="detailSubtitle" class="text-xs text-slate-400 mt-1"></p>
+                </div>
+                <!-- 8 Métricas Ampliadas y Normalizadas -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Distancia Total</p><p id="detailDistance" class="text-xl font-extrabold text-slate-100 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Desnivel Positivo</p><p id="detailElevation" class="text-xl font-extrabold text-[#FF6A1A] mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Velocidad Media</p><p id="detailSpeed" class="text-xl font-extrabold text-[#FF1E8A] mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Velocidad Máxima</p><p id="detailMaxSpeed" class="text-xl font-extrabold text-orange-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Tiempo en Moverse</p><p id="detailDuration" class="text-xl font-extrabold text-slate-100 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Tiempo Transcurrido</p><p id="detailElapsedTime" class="text-xl font-extrabold text-slate-300 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Pendiente Máxima</p><p id="detailMaxGrade" class="text-xl font-extrabold text-amber-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Temperatura</p><p id="detailTemperature" class="text-xl font-extrabold text-purple-400 mt-0.5"></p></div>
+                </div>
+            </div>
+
+            <div class="bg-[#12151C] border sl-card-neon p-4 rounded-2xl shadow-xl space-y-2">
+                <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2"><i class="fa-solid fa-map text-[#FF6A1A]"></i> Google Maps - Recorrido Oficial</h3>
+                <div id="googleDetailMap" class="h-[650px] w-full rounded-xl border border-slate-800 overflow-hidden flex items-center justify-center bg-slate-950 text-slate-400 text-xs">
+                    Cargando Mapa...
+                </div>
+            </div>
+
+            <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl shadow-xl space-y-2">
+                <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2"><i class="fa-solid fa-chart-area text-[#FF1E8A]"></i> Perfil de Altimetría y Relieve</h3>
+                <div class="h-56"><canvas id="detailElevationChart"></canvas></div>
+            </div>
+
+            <div class="bg-[#12151C] border sl-card-neon p-5 rounded-2xl shadow-xl space-y-2">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2"><i class="fa-solid fa-gauge-high text-orange-400"></i> Perfil de Velocidad (km/h)</h3>
+                    <span id="detailSpeedChartAvgBadge" class="text-[11px] font-mono text-[#FF1E8A] bg-slate-950 px-2.5 py-0.5 rounded-full border border-slate-800"></span>
+                </div>
+                <div class="h-56"><canvas id="detailSpeedChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts modulares de la aplicación (orden importante: parser primero, app después) -->
+    <script src="./gpx-fit-parser.js"></script>
+    <script src="./app.js"></script>
+</body>
+</html>
