@@ -1068,37 +1068,30 @@ function buildCleanElevationProfile(elevations) {
     if (!Array.isArray(elevations) || elevations.length === 0) return [];
     if (elevations.length < 3) return elevations.map(v => Number(Number(v).toFixed(1)));
 
-    // Reducción ~50% adicional sobre la suavidad anterior: ventanas muy anchas y retorno firme a zonas llanas
-    const pass1 = smoothSeriesTriangular(elevations, 3, 35, 130);
-    const pass2 = smoothSeriesTriangular(pass1, 4, 28, 105);
-    const pass3 = smoothSeriesTriangular(pass2, 6, 20, 75);
-    const pass4 = smoothSeriesTriangular(pass3, 8, 14, 48);
+    // Reducción de otro 50% en relieve y suavizado continuo sin cortes abruptos
+    const pass1 = smoothSeriesTriangular(elevations, 2, 50, 180);
+    const pass2 = smoothSeriesTriangular(pass1, 3, 40, 140);
+    const pass3 = smoothSeriesTriangular(pass2, 4, 30, 105);
+    const pass4 = smoothSeriesTriangular(pass3, 6, 20, 70);
 
     const sorted = [...elevations].sort((a, b) => a - b);
     const baseLevel = sorted[Math.floor(sorted.length * 0.25)];
     const totalRange = Math.max(...elevations) - Math.min(...elevations);
-    const deadband = totalRange < 25 ? 8.5 : 4.5;
+    const deadband = totalRange < 25 ? 11.0 : 6.0;
 
-    const cleaned = [];
-    let anchor = pass4[0];
-    cleaned.push(Number(anchor.toFixed(1)));
+    const compressed = [];
+    let anchor = baseLevel + (pass4[0] - baseLevel) * 0.5;
+    compressed.push(Number(anchor.toFixed(1)));
 
     for (let i = 1; i < pass4.length; i++) {
-        const current = pass4[i];
-        const diffFromAnchor = current - anchor;
-        const nearBase = Math.abs(current - baseLevel) < deadband * 0.85;
-
-        if (nearBase) {
-            anchor = anchor * 0.72 + baseLevel * 0.28;
-        } else if (Math.abs(diffFromAnchor) < deadband) {
-            anchor = anchor * 0.94 + current * 0.06;
-        } else {
-            anchor = anchor * 0.45 + current * 0.55;
-        }
-        cleaned.push(Number(anchor.toFixed(1)));
+        const target = baseLevel + (pass4[i] - baseLevel) * 0.5;
+        const diff = target - anchor;
+        const stepFactor = Math.abs(diff) < deadband ? 0.08 : 0.22;
+        anchor = anchor + diff * stepFactor;
+        compressed.push(Number(anchor.toFixed(1)));
     }
 
-    return cleaned;
+    return smoothSeriesTriangular(compressed, 8, 12, 40).map(v => Number(v.toFixed(1)));
 }
 
 async function openRouteDetailPageById(activityId) {
@@ -1330,16 +1323,16 @@ async function openRouteDetailPageById(activityId) {
 
             let yMin;
             let yMax;
-            if (rawSpan < 10 || smoothSpan < 10) {
+            if (rawSpan < 12 || smoothSpan < 12) {
                 const center = (smoothMin + smoothMax) / 2;
-                const minBand = 75;
+                const minBand = 90;
                 yMin = Math.max(0, Math.floor((center - minBand / 2) / 5) * 5);
                 yMax = yMin + minBand;
             } else {
-                const pad = Math.max(15, smoothSpan * 0.45);
+                const pad = Math.max(20, smoothSpan * 0.65);
                 yMin = Math.max(0, Math.floor((smoothMin - pad) / 5) * 5);
                 yMax = Math.ceil((smoothMax + pad) / 5) * 5;
-                if (yMax <= yMin) yMax = yMin + 25;
+                if (yMax <= yMin) yMax = yMin + 30;
             }
 
             const effectiveSpan = yMax - yMin;
@@ -1354,7 +1347,7 @@ async function openRouteDetailPageById(activityId) {
                         borderColor: '#FC5200',
                         backgroundColor: 'rgba(252, 82, 0, 0.20)',
                         fill: true,
-                        tension: 0.25,
+                        tension: 0.22,
                         pointRadius: 0
                     }]
                 },
@@ -1371,7 +1364,7 @@ async function openRouteDetailPageById(activityId) {
                             suggestedMax: Number(yMax),
                             ticks: {
                                 color: '#94a3b8',
-                                stepSize: effectiveSpan === 75 ? 15 : (effectiveSpan <= 30 ? 5 : undefined),
+                                stepSize: effectiveSpan === 90 ? 15 : (effectiveSpan <= 30 ? 5 : undefined),
                                 maxTicksLimit: 6,
                                 callback: function(val) {
                                     const num = Number(val);
@@ -1529,7 +1522,7 @@ async function openRouteDetailPageById(activityId) {
                 const eVals = buildCleanElevationProfile(rawEVals);
                 const minE = Math.min(...eVals);
                 const maxE = Math.max(...eVals);
-                const padE = Math.max(15, (maxE - minE) * 0.45);
+                const padE = Math.max(20, (maxE - minE) * 0.65);
                 detailChartInstance = new Chart(ctx, {
                     type: 'line',
                     data: {
@@ -1540,7 +1533,7 @@ async function openRouteDetailPageById(activityId) {
                             borderColor: '#FC5200',
                             backgroundColor: 'rgba(252, 82, 0, 0.20)',
                             fill: true,
-                            tension: 0.25,
+                            tension: 0.22,
                             pointRadius: 0
                         }]
                     },
