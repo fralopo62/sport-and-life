@@ -1,3 +1,4 @@
+HTML
 <!DOCTYPE html>
 <html lang="es" class="dark">
 <head>
@@ -453,6 +454,12 @@
 
     <!-- SCRIPT PRINCIPAL -->
     <script>
+        function escapeJsSingleQuote(val) {
+            return String(val ?? '')
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'");
+        }
+
         function setSportLifeMapsKey(newKey) {
             const raw = (newKey || '').trim();
             const clean = raw === 'TU_CLAVE_DE_GOOGLE_MAPS' ? '' : raw;
@@ -766,7 +773,7 @@
 
         function decodePolylineSafe(encoded) {
             if (!encoded || typeof encoded !== 'string') return [];
-            const clean = encoded.trim().replace(/\\\\/g, '\\'
+            const clean = encoded.trim().replace(/\\\\/g, '\\');
             if (!clean) return [];
 
             if (window.google && google.maps && google.maps.geometry && google.maps.geometry.encoding) {
@@ -988,8 +995,8 @@
 
             container.innerHTML = activeAthletes.map(([name, count]) => {
                 const avatarUrl = getAvatarForAthlete(name);
-                const safeName = name.replace(/'/g, "\'");
-                const safeAvatar = avatarUrl.replace(/'/g, "\'");
+                const safeName = escapeJsSingleQuote(name);
+                const safeAvatar = escapeJsSingleQuote(avatarUrl);
                 return `
                     <button onclick="filterByUser('${safeName}', '${safeAvatar}')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-[#FF5CB0] flex items-center justify-between gap-2">
                         <span class="flex items-center space-x-2 truncate">
@@ -1787,7 +1794,7 @@
             let html = '';
             filtered.forEach((act, index) => {
                 const avatarUrl = getAvatarForAthlete(act.owner, act.userId);
-                const safeId = String(act.id).replace(/'/g, "\'");
+                const safeId = escapeJsSingleQuote(act.id);
 
                 html += `
                     <div class="bg-[#12151C]/95 border sl-card-neon hover:border-[#FC5200]/50 transition-all rounded-2xl overflow-hidden shadow-xl p-5 space-y-3 cursor-pointer" onclick="openRouteDetailPageById('${safeId}')">
@@ -2014,8 +2021,6 @@
 
             setTimeout(async () => {
                 const mapContainer = document.getElementById('googleDetailMap');
-
-
 
                 const extractRouteCoords = () => {
                     let coordsOut = [];
@@ -2572,7 +2577,7 @@
         function slugifyFilename(name) {
             return (String(name || 'ruta')
                 .normalize('NFD')
-                .replace(/[̀-ͯ]/g, '')
+                .replace(/[\u0300-\u036f]/g, '')
                 .replace(/[^a-zA-Z0-9_-]+/g, '_')
                 .replace(/^_+|_+$/g, '') || 'ruta');
         }
@@ -2667,8 +2672,7 @@
             }
 
             lines.push('    </trkseg>', '  </trk>', '</gpx>');
-            const blob = new Blob([lines.join('\n'
-)], { type: 'application/gpx+xml;charset=utf-8' });
+            const blob = new Blob([lines.join('\n')], { type: 'application/gpx+xml;charset=utf-8' });
             triggerBlobDownload(blob, `${slugifyFilename(act.title)}.gpx`);
             showToast(`GPX exportado (${points.length} puntos).`);
         }
