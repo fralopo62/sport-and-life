@@ -1064,34 +1064,75 @@ function smoothSeriesTriangular(arr, radiusDivisor = 24, minR = 4, maxR = 14) {
     });
 }
 
-function buildCleanElevationProfile(elevations) {
+function buildAdaptiveElevationProfile(elevations, totalAscentHint = 0) {
     if (!Array.isArray(elevations) || elevations.length === 0) return [];
-    if (elevations.length < 3) return elevations.map(v => Number(Number(v).toFixed(1)));
+    const nums = elevations.map(v => Number(v)).filter(v => Number.isFinite(v));
+    if (nums.length < 3) return nums.map(v => Number(v.toFixed(1)));
 
-    // Reducción de otro 50% en relieve y suavizado continuo sin cortes abruptos
-    const pass1 = smoothSeriesTriangular(elevations, 2, 50, 180);
-    const pass2 = smoothSeriesTriangular(pass1, 3, 40, 140);
-    const pass3 = smoothSeriesTriangular(pass2, 4, 30, 105);
-    const pass4 = smoothSeriesTriangular(pass3, 6, 20, 70);
+    const minE = Math.min(...nums);
+    const maxE = Math.max(...nums);
+    const span = maxE - minE;
+    const ascent = Number(totalAscentHint || 0);
 
-    const sorted = [...elevations].sort((a, b) => a - b);
-    const baseLevel = sorted[Math.floor(sorted.length * 0.25)];
-    const totalRange = Math.max(...elevations) - Math.min(...elevations);
-    const deadband = totalRange < 25 ? 11.0 : 6.0;
-
-    const compressed = [];
-    let anchor = baseLevel + (pass4[0] - baseLevel) * 0.5;
-    compressed.push(Number(anchor.toFixed(1)));
-
-    for (let i = 1; i < pass4.length; i++) {
-        const target = baseLevel + (pass4[i] - baseLevel) * 0.5;
-        const diff = target - anchor;
-        const stepFactor = Math.abs(diff) < deadband ? 0.08 : 0.22;
-        anchor = anchor + diff * stepFactor;
-        compressed.push(Number(anchor.toFixed(1)));
+    // Salida de poco desnivel (< 50 m de subida y rango estrecho): limpia ruido sin forzar 100 m
+    if (span < 35 && ascent < 50) {
+        const p1 = smoothSeriesTriangular(nums, 4, 24, 90);
+        const p2 = smoothSeriesTriangular(p1, 7, 14, 50);
+        const smoothed = smoothSeriesTriangular(p2, 12, 8, 25);
+        const sorted = [...nums].sort((a, b) => a - b);
+        const baseLevel = sorted[Math.floor(sorted.length * 0.2)];
+        const deadband = 6.0;
+        let anchor = baseLevel + (smoothed[0] - baseLevel) * 0.6;
+        const out = [Number(anchor.toFixed(1))];
+        for (let i = 1; i < smoothed.length; i++) {
+            const target = baseLevel + (smoothed[i] - baseLevel) * 0.6;
+            const diff = target - anchor;
+            const factor = Math.abs(diff) < deadband ? 0.14 : 0.3;
+            anchor = anchor + diff * factor;
+            out.push(Number(anchor.toFixed(1)));
+        }
+        return smoothSeriesTriangular(out, 14, 6, 20).map(v => Number(v.toFixed(1)));
     }
 
-    return smoothSeriesTriangular(compressed, 8, 12, 40).map(v => Number(v.toFixed(1)));
+    // Rutas con mayor desnivel o en altitudes de 500 m, 1000 m, 2500 m: conservar relieve real
+    if (span < 180 && ascent < 300) {
+        const p1 = smoothSeriesTriangular(nums, 18, 6, 20);
+        return smoothSeriesTriangular(p1, 28, 4, 12).map(v => Number(v.toFixed(1)));
+    }
+
+    return smoothSeriesTriangular(nums, 40, 2, 8).map(v => Number(v.toFixed(1)));
+}
+
+function computeElevationAxisBounds(rawElevations, plotElevations, totalAscentHint = 0) {
+    const rawMin = Math.min(...rawElevations);
+    const rawMax = Math.max(...rawElevations);
+    const plotMin = Math.min(...plotElevations);
+    const plotMax = Math.max(...plotElevations);
+    const realSpan = Math.max(rawMax - rawMin, plotMax - plotMin);
+    const ascent = Number(totalAscentHint || 0);
+
+    // Salida de poco desnivel (< 50 m): rango proporcional comedido, nunca 100 m artificiales
+    if (realSpan < 35 && ascent < 50) {
+        const desiredSpan = Math.max(15, Math.min(35, Math.ceil((realSpan * 2.2) / 5) * 5));
+        let yMin = Math.floor((plotMin - desiredSpan * 0.25) / 5) * 5;
+        if (rawMin >= 0 && yMin < 0) yMin = 0;
+        let yMax = Math.ceil((plotMax + desiredSpan * 0.65) / 5) * 5;
+        if (yMax - yMin < desiredSpan) {
+            yMax = yMin + desiredSpan;
+        }
+        return { yMin, yMax, span: yMax - yMin };
+    }
+
+    // Altitud o desnivel mayor (500 m, 1000 m, 2500 m): situar el relieve a su altitud real
+    // con un techo superior amplio para que el perfil quede holgado y legible
+    const step = realSpan > 800 ? 100 : (realSpan > 250 ? 50 : (realSpan > 80 ? 20 : 10));
+    const lowMargin = Math.max(step, realSpan * 0.15);
+    const highMargin = Math.max(step * 1.5, realSpan * 0.45);
+    let yMin = Math.floor((Math.min(rawMin, plotMin) - lowMargin) / step) * step;
+    if (rawMin >= 0 && yMin < 0) yMin = 0;
+    let yMax = Math.ceil((Math.max(rawMax, plotMax) + highMargin) / step) * step;
+    if (yMax <= yMin) yMax = yMin + step * 2;
+    return { yMin, yMax, span: yMax - yMin };
 }
 
 async function openRouteDetailPageById(activityId) {
@@ -1312,30 +1353,9 @@ async function openRouteDetailPageById(activityId) {
                 elevations.push(Number(pt.elevation));
             });
 
-            const minEle = Math.min(...elevations);
-            const maxEle = Math.max(...elevations);
-            const rawSpan = maxEle - minEle;
-
-            const plotElevations = buildCleanElevationProfile(elevations);
-            const smoothMin = Math.min(...plotElevations);
-            const smoothMax = Math.max(...plotElevations);
-            const smoothSpan = smoothMax - smoothMin;
-
-            let yMin;
-            let yMax;
-            if (rawSpan < 12 || smoothSpan < 12) {
-                const center = (smoothMin + smoothMax) / 2;
-                const minBand = 90;
-                yMin = Math.max(0, Math.floor((center - minBand / 2) / 5) * 5);
-                yMax = yMin + minBand;
-            } else {
-                const pad = Math.max(20, smoothSpan * 0.65);
-                yMin = Math.max(0, Math.floor((smoothMin - pad) / 5) * 5);
-                yMax = Math.ceil((smoothMax + pad) / 5) * 5;
-                if (yMax <= yMin) yMax = yMin + 30;
-            }
-
-            const effectiveSpan = yMax - yMin;
+            const plotElevations = buildAdaptiveElevationProfile(elevations, act.elevation);
+            const { yMin, yMax, span: effectiveSpan } = computeElevationAxisBounds(elevations, plotElevations, act.elevation);
+            const isMountainOrHigh = effectiveSpan > 50 || Number(act.elevation || 0) >= 50;
 
             detailChartInstance = new Chart(ctx, {
                 type: 'line',
@@ -1347,7 +1367,7 @@ async function openRouteDetailPageById(activityId) {
                         borderColor: '#FC5200',
                         backgroundColor: 'rgba(252, 82, 0, 0.20)',
                         fill: true,
-                        tension: 0.22,
+                        tension: isMountainOrHigh ? 0.3 : 0.22,
                         pointRadius: 0
                     }]
                 },
@@ -1364,7 +1384,6 @@ async function openRouteDetailPageById(activityId) {
                             suggestedMax: Number(yMax),
                             ticks: {
                                 color: '#94a3b8',
-                                stepSize: effectiveSpan === 90 ? 15 : (effectiveSpan <= 30 ? 5 : undefined),
                                 maxTicksLimit: 6,
                                 callback: function(val) {
                                     const num = Number(val);
@@ -1519,10 +1538,8 @@ async function openRouteDetailPageById(activityId) {
                     eLabels.push(`${accKm.toFixed(2)} km`);
                     rawEVals.push(Number(pt.elevation));
                 });
-                const eVals = buildCleanElevationProfile(rawEVals);
-                const minE = Math.min(...eVals);
-                const maxE = Math.max(...eVals);
-                const padE = Math.max(20, (maxE - minE) * 0.65);
+                const eVals = buildAdaptiveElevationProfile(rawEVals, act.elevation);
+                const { yMin: eMin, yMax: eMax } = computeElevationAxisBounds(rawEVals, eVals, act.elevation);
                 detailChartInstance = new Chart(ctx, {
                     type: 'line',
                     data: {
@@ -1533,7 +1550,7 @@ async function openRouteDetailPageById(activityId) {
                             borderColor: '#FC5200',
                             backgroundColor: 'rgba(252, 82, 0, 0.20)',
                             fill: true,
-                            tension: 0.22,
+                            tension: 0.25,
                             pointRadius: 0
                         }]
                     },
@@ -1544,8 +1561,8 @@ async function openRouteDetailPageById(activityId) {
                         scales: {
                             x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
                             y: {
-                                min: Number((minE - padE).toFixed(1)),
-                                max: Number((maxE + padE).toFixed(1)),
+                                min: Number(eMin),
+                                max: Number(eMax),
                                 ticks: { color: '#94a3b8', maxTicksLimit: 6, callback: v => `${Math.round(Number(v))} m` },
                                 grid: { color: '#1e293b' }
                             }
