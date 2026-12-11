@@ -346,6 +346,9 @@ function mapRawActivityRow(item, idx = 0, canonicalLabelByUserId = new Map()) {
         max_speed: Number(item.max_speed_kmh || item.max_speed || 0),
         max_grade: dbGrade > 0 ? dbGrade : calculatedGrade,
         temperature: item.start_temperature !== undefined && item.start_temperature !== null ? item.start_temperature : '--',
+        calories: item.total_calories !== undefined && item.total_calories !== null ? Number(item.total_calories) : null,
+        avg_hr: item.avg_heart_rate !== undefined && item.avg_heart_rate !== null ? Number(item.avg_heart_rate) : null,
+        max_hr: item.max_heart_rate !== undefined && item.max_heart_rate !== null ? Number(item.max_heart_rate) : null,
         rawStartTime: item.start_time || null,
         date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Hoy',
         coords: parsedCoords,
@@ -690,6 +693,15 @@ async function uploadRouteToNeon(input) {
             if (parsed.temperature !== undefined && parsed.temperature !== null && parsed.temperature !== '--') {
                 newActivity.start_temperature = parsed.temperature;
             }
+            if (parsed.totalCalories !== undefined && parsed.totalCalories !== null && Number.isFinite(Number(parsed.totalCalories))) {
+                newActivity.total_calories = Math.round(Number(parsed.totalCalories));
+            }
+            if (parsed.avgHeartRate !== undefined && parsed.avgHeartRate !== null && Number.isFinite(Number(parsed.avgHeartRate))) {
+                newActivity.avg_heart_rate = Math.round(Number(parsed.avgHeartRate));
+            }
+            if (parsed.maxHeartRate !== undefined && parsed.maxHeartRate !== null && Number.isFinite(Number(parsed.maxHeartRate))) {
+                newActivity.max_heart_rate = Math.round(Number(parsed.maxHeartRate));
+            }
 
             if (isDuplicateActivity(newActivity)) {
                 showToast('Esta ruta ya existe en el muro; no se ha subido duplicada.');
@@ -713,6 +725,9 @@ async function uploadRouteToNeon(input) {
             if (encodedPolyline) dbRow.route_polyline = encodedPolyline;
             if (newActivity.max_altitude_m !== undefined) dbRow.max_altitude_m = newActivity.max_altitude_m;
             if (newActivity.start_temperature !== undefined) dbRow.start_temperature = newActivity.start_temperature;
+            if (newActivity.total_calories !== undefined) dbRow.total_calories = newActivity.total_calories;
+            if (newActivity.avg_heart_rate !== undefined) dbRow.avg_heart_rate = newActivity.avg_heart_rate;
+            if (newActivity.max_heart_rate !== undefined) dbRow.max_heart_rate = newActivity.max_heart_rate;
 
             const { url: neonUrl } = getNeonConfig();
             if (neonUrl) {
@@ -1157,6 +1172,12 @@ async function openRouteDetailPageById(activityId) {
     document.getElementById('detailElapsedTime').textContent = act.elapsed_time;
     document.getElementById('detailMaxGrade').textContent = (act.max_grade || 0) + ' %';
     document.getElementById('detailTemperature').textContent = (act.temperature !== undefined && act.temperature !== null && act.temperature !== '--' ? act.temperature + ' °C' : '--');
+    const calEl = document.getElementById('detailCalories');
+    if (calEl) calEl.textContent = (act.calories !== null && act.calories !== undefined) ? `${act.calories} kcal` : '--';
+    const avgHrEl = document.getElementById('detailAvgHr');
+    if (avgHrEl) avgHrEl.textContent = (act.avg_hr !== null && act.avg_hr !== undefined) ? `${act.avg_hr} ppm` : '--';
+    const maxHrEl = document.getElementById('detailMaxHr');
+    if (maxHrEl) maxHrEl.textContent = (act.max_hr !== null && act.max_hr !== undefined) ? `${act.max_hr} ppm` : '--';
 
     document.getElementById('routeDetailPage').classList.remove('hidden');
 
