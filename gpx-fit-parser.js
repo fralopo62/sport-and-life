@@ -161,6 +161,7 @@ function parseGPX(gpxXmlText) {
         totalSeconds: totalSeconds || effectiveMovingSecs || 6300,
         avgSpeed: avgSpeedKmh || 20.0,
         maxSpeed: maxSpeedKmh > 0 ? parseFloat(maxSpeedKmh.toFixed(1)) : 38.0,
+        maxGrade: calculateMaxGrade(coords, altitudes),
         startTime: validTimes.length > 0 ? new Date(validTimes[0]).toISOString() : new Date().toISOString()
     };
 }
@@ -284,7 +285,9 @@ function parseFIT(arrayBuffer) {
     let calcMovingSec = 0;
     let calcMaxSpeedKmh = 0;
     let lastAlt = null;
-    let lastTemp = null;
+    let firstTemp = null;
+    let minTemp = null;
+    let maxTemp = null;
 
     while (offset < endOffset) {
         const hdr = view.getUint8(offset);
@@ -376,8 +379,10 @@ function parseFIT(arrayBuffer) {
                 const rawSpeed = recordValues[73] !== undefined && recordValues[73] !== null ? recordValues[73] : recordValues[6];
                 const rawTemp = recordValues[13];
 
-                if (typeof rawTemp === 'number' && lastTemp === null) {
-                    lastTemp = rawTemp;
+                if (typeof rawTemp === 'number' && Number.isFinite(rawTemp) && rawTemp >= -40 && rawTemp <= 80) {
+                    if (firstTemp === null) firstTemp = rawTemp;
+                    if (minTemp === null || rawTemp < minTemp) minTemp = rawTemp;
+                    if (maxTemp === null || rawTemp > maxTemp) maxTemp = rawTemp;
                 }
 
                 const lat = typeof rawLat === 'number' ? rawLat * SEMICIRCLES_TO_DEG : NaN;
@@ -425,9 +430,12 @@ function parseFIT(arrayBuffer) {
                 const elapsedSec = typeof recordValues[7] === 'number' ? recordValues[7] / 1000 : null;
                 const timerSec = typeof recordValues[8] === 'number' ? recordValues[8] / 1000 : null;
                 const distM = typeof recordValues[9] === 'number' ? recordValues[9] / 100 : null;
+                const caloriesVal = typeof recordValues[11] === 'number' && recordValues[11] >= 0 ? Math.round(recordValues[11]) : null;
                 const avgSpdRaw = recordValues[124] !== undefined && recordValues[124] !== null ? recordValues[124] : recordValues[14];
                 const maxSpdRaw = recordValues[125] !== undefined && recordValues[125] !== null ? recordValues[125] : recordValues[15];
                 const ascentM = typeof recordValues[22] === 'number' ? recordValues[22] : null;
+                const avgHr = typeof recordValues[15] === 'number' && recordValues[15] > 0 ? Math.round(recordValues[15]) : null;
+                const maxHr = typeof recordValues[16] === 'number' && recordValues[16] > 0 ? Math.round(recordValues[16]) : null;
 
                 sessionSummary = {
                     startTime: startTs ? new Date(startTs).toISOString() : null,
@@ -436,7 +444,10 @@ function parseFIT(arrayBuffer) {
                     totalSeconds: typeof elapsedSec === 'number' && elapsedSec > 0 ? Math.round(elapsedSec) : null,
                     elevationM: typeof ascentM === 'number' && ascentM >= 0 ? Math.round(ascentM) : null,
                     avgSpeedKmh: typeof avgSpdRaw === 'number' && avgSpdRaw > 0 ? parseFloat(((avgSpdRaw / 1000) * 3.6).toFixed(1)) : null,
-                    maxSpeedKmh: typeof maxSpdRaw === 'number' && maxSpdRaw > 0 ? parseFloat(((maxSpdRaw / 1000) * 3.6).toFixed(1)) : null
+                    maxSpeedKmh: typeof maxSpdRaw === 'number' && maxSpdRaw > 0 ? parseFloat(((maxSpdRaw / 1000) * 3.6).toFixed(1)) : null,
+                    totalCalories: caloriesVal,
+                    avgHeartRate: avgHr,
+                    maxHeartRate: maxHr
                 };
             }
         }
@@ -477,6 +488,8 @@ function parseFIT(arrayBuffer) {
         };
     });
 
+    const startTempNum = typeof firstTemp === 'number' ? Number(firstTemp.toFixed(1)) : null;
+
     return {
         coords,
         altitudes,
@@ -488,8 +501,15 @@ function parseFIT(arrayBuffer) {
         totalSeconds,
         avgSpeed,
         maxSpeed,
+        maxGrade: calculateMaxGrade(coords, altitudes),
         startTime,
-        temperature: typeof lastTemp === 'number' ? lastTemp : '--'
+        startTemperature: startTempNum,
+        minTemperature: typeof minTemp === 'number' ? Number(minTemp.toFixed(1)) : null,
+        maxTemperature: typeof maxTemp === 'number' ? Number(maxTemp.toFixed(1)) : null,
+        totalCalories: sessionSummary?.totalCalories ?? null,
+        avgHeartRate: sessionSummary?.avgHeartRate ?? null,
+        maxHeartRate: sessionSummary?.maxHeartRate ?? null,
+        temperature: startTempNum !== null ? startTempNum : '--'
     };
 }
 
