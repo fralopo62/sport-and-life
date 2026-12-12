@@ -285,9 +285,17 @@ function parseFIT(arrayBuffer) {
     let calcMovingSec = 0;
     let calcMaxSpeedKmh = 0;
     let lastAlt = null;
+
     let firstTemp = null;
     let minTemp = null;
     let maxTemp = null;
+    let sumTemp = 0;
+    let countTemp = 0;
+
+    let hrSum = 0;
+    let hrCount = 0;
+    let hrMaxCalc = null;
+    let recCalSum = 0;
 
     while (offset < endOffset) {
         const hdr = view.getUint8(offset);
@@ -377,12 +385,27 @@ function parseFIT(arrayBuffer) {
                 const rawLng = recordValues[1];
                 const rawAlt = recordValues[78] !== undefined && recordValues[78] !== null ? recordValues[78] : recordValues[2];
                 const rawSpeed = recordValues[73] !== undefined && recordValues[73] !== null ? recordValues[73] : recordValues[6];
+                const rawHr = recordValues[3];
                 const rawTemp = recordValues[13];
+                const rawRecCal = recordValues[33];
+
+                if (typeof rawHr === 'number' && Number.isFinite(rawHr) && rawHr > 0 && rawHr < 250) {
+                    const hrInt = Math.round(rawHr);
+                    hrSum += hrInt;
+                    hrCount += 1;
+                    if (hrMaxCalc === null || hrInt > hrMaxCalc) hrMaxCalc = hrInt;
+                }
+
+                if (typeof rawRecCal === 'number' && Number.isFinite(rawRecCal) && rawRecCal >= 0) {
+                    recCalSum += rawRecCal;
+                }
 
                 if (typeof rawTemp === 'number' && Number.isFinite(rawTemp) && rawTemp >= -40 && rawTemp <= 80) {
                     if (firstTemp === null) firstTemp = rawTemp;
                     if (minTemp === null || rawTemp < minTemp) minTemp = rawTemp;
                     if (maxTemp === null || rawTemp > maxTemp) maxTemp = rawTemp;
+                    sumTemp += rawTemp;
+                    countTemp += 1;
                 }
 
                 const lat = typeof rawLat === 'number' ? rawLat * SEMICIRCLES_TO_DEG : NaN;
@@ -434,8 +457,15 @@ function parseFIT(arrayBuffer) {
                 const avgSpdRaw = recordValues[124] !== undefined && recordValues[124] !== null ? recordValues[124] : recordValues[14];
                 const maxSpdRaw = recordValues[125] !== undefined && recordValues[125] !== null ? recordValues[125] : recordValues[15];
                 const ascentM = typeof recordValues[22] === 'number' ? recordValues[22] : null;
-                const avgHr = typeof recordValues[15] === 'number' && recordValues[15] > 0 ? Math.round(recordValues[15]) : null;
-                const maxHr = typeof recordValues[16] === 'number' && recordValues[16] > 0 ? Math.round(recordValues[16]) : null;
+                const avgHr = typeof recordValues[16] === 'number' && recordValues[16] > 0
+                    ? Math.round(recordValues[16])
+                    : (typeof recordValues[15] === 'number' && recordValues[15] > 0 && recordValues[15] < 240 ? Math.round(recordValues[15]) : null);
+                const maxHr = typeof recordValues[17] === 'number' && recordValues[17] > 0
+                    ? Math.round(recordValues[17])
+                    : (typeof recordValues[16] === 'number' && recordValues[16] > 0 && avgHr !== null && recordValues[16] >= avgHr ? Math.round(recordValues[16]) : null);
+
+                const sessAvgTemp = [recordValues[24], recordValues[96], recordValues[13]]
+                    .find((v) => typeof v === 'number' && Number.isFinite(v) && v >= -40 && v <= 80) ?? null;
 
                 sessionSummary = {
                     startTime: startTs ? new Date(startTs).toISOString() : null,
@@ -447,7 +477,8 @@ function parseFIT(arrayBuffer) {
                     maxSpeedKmh: typeof maxSpdRaw === 'number' && maxSpdRaw > 0 ? parseFloat(((maxSpdRaw / 1000) * 3.6).toFixed(1)) : null,
                     totalCalories: caloriesVal,
                     avgHeartRate: avgHr,
-                    maxHeartRate: maxHr
+                    maxHeartRate: maxHr,
+                    avgTemperature: sessAvgTemp
                 };
             }
         }
@@ -488,7 +519,15 @@ function parseFIT(arrayBuffer) {
         };
     });
 
-    const startTempNum = typeof firstTemp === 'number' ? Number(firstTemp.toFixed(1)) : null;
+    const resolvedFirstTemp = firstTemp ?? sessionSummary?.avgTemperature ?? null;
+    const startTempNum = typeof resolvedFirstTemp === 'number' ? Number(resolvedFirstTemp.toFixed(1)) : null;
+    const avgTempNum = countTemp > 0
+        ? Number((sumTemp / countTemp).toFixed(1))
+        : (typeof sessionSummary?.avgTemperature === 'number' ? Number(sessionSummary.avgTemperature.toFixed(1)) : startTempNum);
+
+    const totalCalories = sessionSummary?.totalCalories ?? (recCalSum > 0 ? Math.round(recCalSum) : null);
+    const avgHeartRate = sessionSummary?.avgHeartRate ?? (hrCount > 0 ? Math.round(hrSum / hrCount) : null);
+    const maxHeartRate = sessionSummary?.maxHeartRate ?? hrMaxCalc;
 
     return {
         coords,
@@ -504,11 +543,12 @@ function parseFIT(arrayBuffer) {
         maxGrade: calculateMaxGrade(coords, altitudes),
         startTime,
         startTemperature: startTempNum,
-        minTemperature: typeof minTemp === 'number' ? Number(minTemp.toFixed(1)) : null,
-        maxTemperature: typeof maxTemp === 'number' ? Number(maxTemp.toFixed(1)) : null,
-        totalCalories: sessionSummary?.totalCalories ?? null,
-        avgHeartRate: sessionSummary?.avgHeartRate ?? null,
-        maxHeartRate: sessionSummary?.maxHeartRate ?? null,
+        avgTemperature: avgTempNum,
+        minTemperature: typeof minTemp === 'number' ? Number(minTemp.toFixed(1)) : startTempNum,
+        maxTemperature: typeof maxTemp === 'number' ? Number(maxTemp.toFixed(1)) : startTempNum,
+        totalCalories,
+        avgHeartRate,
+        maxHeartRate,
         temperature: startTempNum !== null ? startTempNum : '--'
     };
 }
@@ -525,7 +565,7 @@ function escapeXml(str) {
 function slugifyFilename(name) {
     return (String(name || 'ruta')
         .normalize('NFD')
-        .replace(/[̀-ͯ]/g, '')
+        .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'ruta');
 }
