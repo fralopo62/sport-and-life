@@ -14,8 +14,12 @@ jobs:
           channel: stable
 
       - name: Install CocoaPods dependencies
-        run: pod install
-        working-directory: ios
+        run: |
+          if [ -f "ios/Podfile" ]; then
+            pod install --project-directory=ios
+          else
+            echo "No ios/Podfile found, skipping pod install"
+          fi
 
       - name: Inject Google Maps iOS API Key
         env:
