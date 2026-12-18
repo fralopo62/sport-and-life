@@ -52,3 +52,4 @@ ios/Pods/
 ios/.symlinks/
 ios/Flutter/App.framework
 ios/Flutter/Flutter.framework
+ios/Flutter/Secrets.xcconfig
