@@ -29,7 +29,7 @@ jobs:
         run: pod install --repo-update
         working-directory: ios
       - name: Inject Google Maps iOS API Key
-        if: ${{ secrets.IOS_GOOGLE_MAPS_API_KEY != '' }}
+        if: env.GMS_API_KEY != ''
         env:
           GMS_API_KEY: ${{ secrets.IOS_GOOGLE_MAPS_API_KEY }}
         run: |
