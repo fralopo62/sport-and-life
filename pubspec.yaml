@@ -1,5 +1,5 @@
-name: team_tracker
-description: "A new Flutter project."
+name: sport_and_life
+description: "Sport & Life - Aplicación familiar de rutas, actividades y entrenamiento."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -13,24 +13,35 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   google_maps_flutter: ^2.9.0
-  supabase_flutter: ^2.5.0
   geolocator: ^14.1.2
   permission_handler: ^13.0.2
   image_picker: ^1.1.2
   share_plus: ^13.3.1
   path_provider: ^2.1.4
   widgets_to_image: ^2.0.1
-  sqflite: ^2.3.0    
+  sqflite: ^2.3.0
   path: ^1.8.3
   file_picker: ^13.3.3
   xml: ^7.1.0
+  http: ^1.2.2
   google_maps_flutter_android: ^2.21.0
   google_maps_flutter_platform_interface: ^2.18.0
+  shared_preferences: ^2.5.6
+  flutter_tts: ^4.2.5
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/logo_sport_and_life.png"
+  background_color: "#000000"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "assets/images/logo_sport_and_life.png"
 
 flutter:
   uses-material-design: true
@@ -40,3 +51,4 @@ flutter:
     - assets/images/foto1.jpg
     - assets/images/foto2.jpg
     - assets/images/foto3.jpg
+    - assets/images/logo_sport_and_life.png

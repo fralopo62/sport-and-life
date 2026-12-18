@@ -1,12 +1,14 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart' as xml;
+import '../main.dart';
+import 'neon_api_service.dart';
 
 class TrackPointData {
   final double lat;
@@ -164,7 +166,8 @@ class RealFitParser {
     }
 
     final headerSize = bytes[0];
-    final dataSize = ByteData.sublistView(bytes, 4, 8).getUint32(0, Endian.little);
+    final dataSize =
+        ByteData.sublistView(bytes, 4, 8).getUint32(0, Endian.little);
     final endOffset = math.min(bytes.length, headerSize + dataSize);
 
     final definitions = <int, _FitMsgDef>{};
@@ -264,13 +267,19 @@ class RealFitParser {
           if (lapDistM > 10000) lapDistM = lapDistM / 100.0;
 
           int lapTimeSec = 0;
-          if (values[7] is num) lapTimeSec = ((values[7] as num) / 1000.0).round();
+          if (values[7] is num) {
+            lapTimeSec = ((values[7] as num) / 1000.0).round();
+          }
 
           double lapAvgSpeed = 0;
-          if (values[14] is num) lapAvgSpeed = ((values[14] as num) / 1000.0) * 3.6;
+          if (values[14] is num) {
+            lapAvgSpeed = ((values[14] as num) / 1000.0) * 3.6;
+          }
 
           double lapMaxSpeed = 0;
-          if (values[15] is num) lapMaxSpeed = ((values[15] as num) / 1000.0) * 3.6;
+          if (values[15] is num) {
+            lapMaxSpeed = ((values[15] as num) / 1000.0) * 3.6;
+          }
 
           double lapAscent = 0;
           if (values[22] is num) lapAscent = (values[22] as num).toDouble();
@@ -495,6 +504,9 @@ class RealFitParser {
         return 'ciclismo';
       case 11:
         return 'senderismo';
+      case 17:
+      case 18:
+        return 'esquí';
       default:
         return 'ciclismo';
     }
@@ -518,13 +530,13 @@ class GpxParser {
       double? ele;
       final eleNode = node.findElements('ele').firstOrNull;
       if (eleNode != null) {
-        ele = double.tryParse(eleNode.text.trim());
+        ele = double.tryParse(eleNode.innerText.trim());
       }
 
       DateTime? time;
       final timeNode = node.findElements('time').firstOrNull;
       if (timeNode != null) {
-        time = DateTime.tryParse(timeNode.text.trim())?.toLocal();
+        time = DateTime.tryParse(timeNode.innerText.trim())?.toLocal();
       }
 
       double? speedMs;
@@ -599,8 +611,10 @@ List<KmSplitData> _computePerKmSplits(List<TrackPointData> points) {
 
       DateTime? crossTime = curr.timestamp;
       if (prev.timestamp != null && curr.timestamp != null) {
-        final segMs = curr.timestamp!.difference(prev.timestamp!).inMilliseconds;
-        crossTime = prev.timestamp!.add(Duration(milliseconds: (segMs * ratio).round()));
+        final segMs =
+            curr.timestamp!.difference(prev.timestamp!).inMilliseconds;
+        crossTime =
+            prev.timestamp!.add(Duration(milliseconds: (segMs * ratio).round()));
       }
 
       int sec = 0;
@@ -696,7 +710,9 @@ ParsedActivity _buildMetricsFromPointsAndSession({
 
     if (i > 0) {
       final prev = points[i - 1];
-      final segDist = (p.distanceM != null && prev.distanceM != null && p.distanceM! >= prev.distanceM!)
+      final segDist = (p.distanceM != null &&
+              prev.distanceM != null &&
+              p.distanceM! >= prev.distanceM!)
           ? (p.distanceM! - prev.distanceM!)
           : _haversineMeters(prev.lat, prev.lon, p.lat, p.lon);
 
@@ -709,7 +725,9 @@ ParsedActivity _buildMetricsFromPointsAndSession({
           if (segSpeedKmh > 1.5) {
             movingSeconds += dt;
           }
-          if (p.speedMs == null && segSpeedKmh > maxSpeedKmh && segSpeedKmh < 120.0) {
+          if (p.speedMs == null &&
+              segSpeedKmh > maxSpeedKmh &&
+              segSpeedKmh < 120.0) {
             maxSpeedKmh = segSpeedKmh;
           }
         }
@@ -741,33 +759,43 @@ ParsedActivity _buildMetricsFromPointsAndSession({
     }
   }
 
-  if (points.isNotEmpty && points.last.distanceM != null && points.last.distanceM! > 0) {
+  if (points.isNotEmpty &&
+      points.last.distanceM != null &&
+      points.last.distanceM! > 0) {
     calcDistM = points.last.distanceM!;
   }
 
   final double finalDistM;
-  if (calcDistM > 10.0 && (sessionDistanceM == null || (calcDistM - sessionDistanceM).abs() > 500)) {
+  if (calcDistM > 10.0 &&
+      (sessionDistanceM == null || (calcDistM - sessionDistanceM).abs() > 500)) {
     finalDistM = calcDistM;
   } else {
-    finalDistM = (sessionDistanceM != null && sessionDistanceM > 0) ? sessionDistanceM : calcDistM;
+    finalDistM = (sessionDistanceM != null && sessionDistanceM > 0)
+        ? sessionDistanceM
+        : calcDistM;
   }
 
   final finalDistKm = finalDistM / 1000.0;
 
-  final finalAscentM = (sessionAscentM != null && sessionAscentM > 0) ? sessionAscentM : calcAscentM;
+  final finalAscentM = (sessionAscentM != null && sessionAscentM > 0)
+      ? sessionAscentM
+      : calcAscentM;
   final finalMaxAlt = (sessionMaxAltM != null && sessionMaxAltM > -500)
       ? sessionMaxAltM
       : (maxAlt > -9999.0 ? maxAlt : 0.0);
 
   DateTime startTime = sessionStartTime ??
-      (points.isNotEmpty && points.first.timestamp != null ? points.first.timestamp! : DateTime.now());
+      (points.isNotEmpty && points.first.timestamp != null
+          ? points.first.timestamp!
+          : DateTime.now());
 
   int totalSeconds = sessionTotalSec ?? 0;
   if (totalSeconds <= 0 &&
       points.length >= 2 &&
       points.first.timestamp != null &&
       points.last.timestamp != null) {
-    totalSeconds = points.last.timestamp!.difference(points.first.timestamp!).inSeconds;
+    totalSeconds =
+        points.last.timestamp!.difference(points.first.timestamp!).inSeconds;
   }
   if (totalSeconds <= 0) totalSeconds = movingSeconds;
 
@@ -786,7 +814,8 @@ ParsedActivity _buildMetricsFromPointsAndSession({
       ? sessionMaxSpeedMs * 3.6
       : maxSpeedKmh;
 
-  final finalAvgHr = sessionAvgHr ?? (hrCount > 0 ? (hrSum / hrCount).round() : null);
+  final finalAvgHr =
+      sessionAvgHr ?? (hrCount > 0 ? (hrSum / hrCount).round() : null);
   final finalMaxHr = sessionMaxHr ?? (maxHr > 0 ? maxHr : null);
 
   final computedSplits = _computePerKmSplits(points);
@@ -812,6 +841,24 @@ ParsedActivity _buildMetricsFromPointsAndSession({
 }
 
 class GpxFitImporter {
+  static final NeonApiService _neonApi = NeonApiService();
+
+  static String? get _resolvedBaseUrl {
+    final raw = NeonApiService.baseUrl.trim();
+    if (raw.isEmpty ||
+        raw.startsWith('PON_AQUI') ||
+        raw.contains('TU-BACKEND')) {
+      return null;
+    }
+    return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
+
+  static String? get _activeUserId {
+    final id = NeonApiService.activeProfile?.id.trim();
+    if (id == null || id.isEmpty) return null;
+    return id;
+  }
+
   static String _computeFileHash(Uint8List bytes) {
     int hash = 2166136261;
     for (int i = 0; i < bytes.length; i++) {
@@ -821,53 +868,166 @@ class GpxFitImporter {
     return '${bytes.length}_${hash.toRadixString(16)}';
   }
 
-  static Future<bool> importFile(BuildContext context) async {
+  static Future<String> _resolveStartLocation({
+    required double? lat,
+    required double? lng,
+    required bool isGerman,
+  }) async {
+    if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+      return '';
+    }
     try {
+      final uri = Uri.parse(
+        'https://nominatim.openstreetmap.org/reverse'
+        '?format=jsonv2&lat=$lat&lon=$lng&zoom=14&addressdetails=1',
+      );
+      final response = await http.get(
+        uri,
+        headers: {
+          'User-Agent': 'SportAndLifeApp/1.0',
+          'Accept-Language': isGerman ? 'de,es' : 'es,en',
+        },
+      ).timeout(const Duration(seconds: 5));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic> && decoded['address'] is Map) {
+          final addr = Map<String, dynamic>.from(decoded['address'] as Map);
+          final localArea = (addr['park'] ??
+                  addr['suburb'] ??
+                  addr['neighbourhood'] ??
+                  addr['quarter'] ??
+                  addr['village'] ??
+                  addr['town'] ??
+                  addr['city'] ??
+                  addr['municipality'] ??
+                  '')
+              .toString()
+              .trim();
+          final cityOrProvince = (addr['city'] ??
+                  addr['town'] ??
+                  addr['municipality'] ??
+                  addr['province'] ??
+                  addr['state'] ??
+                  '')
+              .toString()
+              .trim();
+
+          if (localArea.isNotEmpty &&
+              cityOrProvince.isNotEmpty &&
+              localArea.toLowerCase() != cityOrProvince.toLowerCase()) {
+            return '$localArea, $cityOrProvince';
+          }
+          if (localArea.isNotEmpty) return localArea;
+          if (cityOrProvince.isNotEmpty) return cityOrProvince;
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  static Future<Map<String, dynamic>?> _findExistingActivity({
+    required String userId,
+    required String fileHash,
+    required String startTimeIso,
+    required double distanceKm,
+  }) async {
+    final baseUrl = _resolvedBaseUrl;
+    if (baseUrl == null) return null;
+
+    final uri = Uri.parse(
+      '$baseUrl/activities/check-duplicate'
+      '?userId=${Uri.encodeComponent(userId)}'
+      '&fileHash=${Uri.encodeComponent(fileHash)}'
+      '&startTime=${Uri.encodeComponent(startTimeIso)}'
+      '&distanceKm=${distanceKm.toStringAsFixed(2)}',
+    );
+
+    final response = await http.get(uri, headers: _neonApi.authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('HTTP ${response.statusCode}: ${response.body}');
+    }
+
+    if (response.body.trim().isEmpty) return null;
+    final decoded = jsonDecode(response.body);
+    if (decoded is Map<String, dynamic>) {
+      if (decoded['exists'] == true &&
+          decoded['activity'] is Map<String, dynamic>) {
+        return decoded['activity'] as Map<String, dynamic>;
+      }
+      if (decoded['id'] != null || decoded['title'] != null) {
+        return decoded;
+      }
+    }
+    return null;
+  }
+
+  static Future<void> _insertImportedActivity({
+    required Map<String, dynamic> activityData,
+    required List<Map<String, dynamic>> trackpointsPayload,
+  }) async {
+    final baseUrl = _resolvedBaseUrl;
+    if (baseUrl == null) return;
+
+    final uri = Uri.parse('$baseUrl/activities');
+    final response = await http.post(
+      uri,
+      headers: {
+        'Content-Type': 'application/json',
+        ..._neonApi.authHeaders(),
+      },
+      body: jsonEncode({
+        'activity': activityData,
+        'trackpoints': trackpointsPayload,
+      }),
+    );
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('HTTP ${response.statusCode}: ${response.body}');
+    }
+  }
+
+  static Future<bool> importFile(BuildContext context) async {
+    final bool isDe = AppStrings.of(context).isGerman;
+
+    try {
+      final userId = _activeUserId;
+      if (userId == null) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isDe
+                    ? 'Bitte zuerst auf diesem Gerät anmelden, um Routen zu importieren.'
+                    : 'Inicia sesión primero en este dispositivo para importar rutas.',
+              ),
+              backgroundColor: Colors.orange.shade800,
+            ),
+          );
+        }
+        return false;
+      }
+
       final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['gpx', 'fit'],
       );
 
-      if (files == null || files.isEmpty) return false;
+      if (files.isEmpty) return false;
 
       final pickedFile = files.single;
       final String fileName = pickedFile.name;
-      Uint8List? fileBytes;
+      final Uint8List fileBytes;
 
-      if (pickedFile.path != null) {
+      if (!kIsWeb && pickedFile.path != null) {
         fileBytes = await io.File(pickedFile.path!).readAsBytes();
       } else {
         fileBytes = await pickedFile.xFile.readAsBytes();
       }
 
-      if (fileBytes == null) return false;
+      if (fileBytes.isEmpty) return false;
 
-      final supabase = Supabase.instance.client;
-      final userId = supabase.auth.currentUser!.id;
       final fileHash = _computeFileHash(fileBytes);
-
-      try {
-        final existingByHash = await supabase
-            .from('activities')
-            .select('id, title')
-            .eq('user_id', userId)
-            .eq('file_hash', fileHash)
-            .limit(1);
-
-        if (existingByHash.isNotEmpty) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Este archivo ya estaba importado ("${existingByHash.first['title']}").',
-                ),
-                backgroundColor: Colors.orange.shade800,
-              ),
-            );
-          }
-          return false;
-        }
-      } catch (_) {}
 
       ParsedActivity parsed;
       final lowerName = fileName.toLowerCase();
@@ -881,11 +1041,16 @@ class GpxFitImporter {
         return false;
       }
 
-      if (parsed.points.isEmpty && parsed.distanceKm <= 0) {
+      if (parsed.points.isEmpty && parsed.distanceKm <= 0 && parsed.movingSeconds <= 0) {
         if (context.mounted) {
+          final nowDe = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('No se encontraron puntos GPS ni métricas válidas en el archivo.'),
+            SnackBar(
+              content: Text(
+                nowDe
+                    ? 'Keine gültigen GPS-Punkte oder Messwerte in der Datei gefunden.'
+                    : 'No se encontraron puntos GPS ni métricas válidas en el archivo.',
+              ),
               backgroundColor: Colors.orange,
             ),
           );
@@ -894,22 +1059,25 @@ class GpxFitImporter {
       }
 
       final roundedDist = double.parse(parsed.distanceKm.toStringAsFixed(2));
-      
-      try {
-        final existingBySession = await supabase
-            .from('activities')
-            .select('id, title')
-            .eq('user_id', userId)
-            .eq('start_time', parsed.startTime.toIso8601String())
-            .eq('distance_km', roundedDist)
-            .limit(1);
+      final startTimeIso = parsed.startTime.toUtc().toIso8601String();
 
-        if (existingBySession.isNotEmpty) {
+      try {
+        final existing = await _findExistingActivity(
+          userId: userId,
+          fileHash: fileHash,
+          startTimeIso: startTimeIso,
+          distanceKm: roundedDist,
+        );
+        if (existing != null) {
+          final existingTitle = (existing['title'] ?? fileName).toString();
           if (context.mounted) {
+            final nowDe = AppStrings.of(context).isGerman;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'Actividad duplicada: ya existe "${existingBySession.first['title']}" con la misma fecha y distancia.',
+                  nowDe
+                      ? 'Diese Datei oder Aktivität wurde bereits importiert ("$existingTitle").'
+                      : 'Este archivo o actividad ya estaba importado ("$existingTitle").',
                 ),
                 backgroundColor: Colors.orange.shade800,
               ),
@@ -919,42 +1087,73 @@ class GpxFitImporter {
         }
       } catch (_) {}
 
+      final double? startLat =
+          parsed.points.isNotEmpty ? parsed.points.first.lat : null;
+      final double? startLng =
+          parsed.points.isNotEmpty ? parsed.points.first.lon : null;
+
+      final String resolvedLocation = await _resolveStartLocation(
+        lat: startLat,
+        lng: startLng,
+        isGerman: isDe,
+      );
+
+      final resolvedAthlete = (NeonApiService.activeProfile?.displayName ?? '').trim();
       final activityData = {
         'user_id': userId,
-        'title': fileName.replaceAll(RegExp(r'\.(fit|gpx)$', caseSensitive: false), ''),
+        'profile_id': userId,
+        if (resolvedAthlete.isNotEmpty)
+          'athlete_name': resolvedAthlete,
+        'title': fileName.replaceAll(
+            RegExp(r'\.(fit|gpx)$', caseSensitive: false), ''),
         'sport': parsed.sport,
         'distance_km': roundedDist,
         'ascent_m': double.parse(parsed.ascentM.toStringAsFixed(0)),
         'max_altitude_m': double.parse(parsed.maxAltitudeM.toStringAsFixed(1)),
         'avg_speed_kmh': double.parse(parsed.avgSpeedKmh.toStringAsFixed(1)),
         'max_speed_kmh': double.parse(parsed.maxSpeedKmh.toStringAsFixed(1)),
-        'max_grade_percentage': double.parse(parsed.maxGradePercentage.toStringAsFixed(1)),
+        'max_grade_percentage':
+            double.parse(parsed.maxGradePercentage.toStringAsFixed(1)),
         'moving_seconds': parsed.movingSeconds,
         'total_seconds': parsed.totalSeconds,
         'route_polyline': parsed.routePolyline,
-        'start_time': parsed.startTime.toIso8601String(),
+        'start_time': startTimeIso,
         'file_hash': fileHash,
-        'splits': parsed.splits.map((s) => s.toJson()).toList(), // <-- Parciales precalculados por kilómetro
+        'splits': parsed.splits.map((s) => s.toJson()).toList(),
+        if (startLat != null) 'start_lat': startLat,
+        if (startLng != null) 'start_lng': startLng,
+        if (resolvedLocation.isNotEmpty) 'location': resolvedLocation,
         if (parsed.avgHeartRate != null) 'avg_heart_rate': parsed.avgHeartRate,
         if (parsed.maxHeartRate != null) 'max_heart_rate': parsed.maxHeartRate,
       };
 
-      final inserted = await supabase
-          .from('activities')
-          .insert(activityData)
-          .select('id')
-          .single();
+      final List<Map<String, dynamic>> trackpointsPayload =
+          parsed.points.asMap().entries.map((entry) {
+        final idx = entry.key;
+        final pt = entry.value;
+        return {
+          'seq': idx,
+          'latitude': pt.lat,
+          'longitude': pt.lon,
+          'elevation': pt.altitude,
+          'recorded_at': pt.timestamp?.toUtc().toIso8601String(),
+          'distance_from_start': pt.distanceM,
+        };
+      }).toList();
 
-      final activityId = inserted['id'];
-
-      // Opcional: Ya no necesitamos saturar 'activity_trackpoints' con miles de filas. 
-      // Puedes omitir la inserción de trackpoints o dejarla solo si usas el mapa interactivo avanzado.
+      await _insertImportedActivity(
+        activityData: activityData,
+        trackpointsPayload: trackpointsPayload,
+      );
 
       if (context.mounted) {
+        final nowDe = AppStrings.of(context).isGerman;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '¡Ruta importada! ${parsed.distanceKm.toStringAsFixed(2)} km • ${parsed.ascentM.toStringAsFixed(0)} m+',
+              nowDe
+                  ? 'Route importiert! ${parsed.distanceKm.toStringAsFixed(2)} km • ${parsed.ascentM.toStringAsFixed(0)} m+'
+                  : '¡Ruta importada! ${parsed.distanceKm.toStringAsFixed(2)} km • ${parsed.ascentM.toStringAsFixed(0)} m+',
             ),
             backgroundColor: const Color(0xFFFC5200),
           ),
@@ -964,9 +1163,14 @@ class GpxFitImporter {
       return true;
     } catch (e) {
       if (context.mounted) {
+        final nowDe = AppStrings.of(context).isGerman;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al importar archivo: $e'),
+            content: Text(
+              nowDe
+                  ? 'Fehler beim Importieren der Datei: $e'
+                  : 'Error al importar archivo: $e',
+            ),
             backgroundColor: Colors.red,
           ),
         );

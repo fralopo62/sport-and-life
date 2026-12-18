@@ -1,11 +1,13 @@
+﻿import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:google_maps_flutter_android/google_maps_flutter_android.dart';
 import 'package:google_maps_flutter_platform_interface/google_maps_flutter_platform_interface.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'screens/activities_screen.dart';
+import 'package:http/http.dart' as http;
+import 'package:sport_and_life/services/sportlife_sync_service.dart';
+import 'screens/activities_feed_screen.dart';
 import 'screens/activity_detail_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/portada_remolino_screen.dart';
@@ -13,6 +15,7 @@ import 'screens/record_screen.dart';
 import 'screens/routes_screen.dart';
 import 'screens/profile_screen.dart';
 import 'services/activity_import_service.dart';
+import 'services/neon_api_service.dart';
 import 'services/shared_file_service.dart';
 
 /// Notificador global para refrescar el feed de actividades cuando se guarda
@@ -23,9 +26,17 @@ final ValueNotifier<int> activitiesRefreshNotifier = ValueNotifier<int>(0);
 final ValueNotifier<Locale?> appLocaleNotifier = ValueNotifier<Locale?>(null);
 
 /// ID de actividad pendiente de abrir desde un enlace entrante.
-final ValueNotifier<String?> pendingActivityIdNotifier = ValueNotifier<String?>(null);
+final ValueNotifier<String?> pendingActivityIdNotifier =
+    ValueNotifier<String?>(null);
 
-const MethodChannel _deepLinkChannel = MethodChannel('com.teamtracker/deep_links');
+/// Ruta de archivo compartido pendiente de importar hasta que haya sesión activa.
+final ValueNotifier<String?> pendingSharedFileNotifier =
+    ValueNotifier<String?>(null);
+
+/// Estado de sesion activa: cuando es `false` se muestra `LoginScreen` al iniciar.
+final ValueNotifier<bool> hasActiveSessionNotifier = ValueNotifier<bool>(false);
+
+const MethodChannel _deepLinkChannel = MethodChannel('com.sportandlife/deep_links');
 
 class AppStrings {
   final String languageCode;
@@ -34,7 +45,8 @@ class AppStrings {
 
   factory AppStrings.of(BuildContext context) {
     final forcedCode = appLocaleNotifier.value?.languageCode.toLowerCase();
-    final systemCode = Localizations.localeOf(context).languageCode.toLowerCase();
+    final systemCode =
+        Localizations.localeOf(context).languageCode.toLowerCase();
     final effectiveCode = forcedCode ?? systemCode;
     return AppStrings(effectiveCode.startsWith('de') ? 'de' : 'es');
   }
@@ -47,6 +59,54 @@ class AppStrings {
   String get navRoutes => isGerman ? 'Strecken' : 'Rutas';
   String get navProfile => isGerman ? 'Profil' : 'Perfil';
 
+  // Login y registro
+  String get loginMissingCredentials => isGerman
+      ? 'Bitte E-Mail-Adresse und Passwort eingeben.'
+      : 'Introduce tu correo electrónico y contraseña.';
+  String get loginPasswordTooShort => isGerman
+      ? 'Das Passwort muss mindestens 6 Zeichen lang sein.'
+      : 'La contraseña debe tener al menos 6 caracteres.';
+  String get loginConfirmationSent => isGerman
+      ? 'Konto erstellt. Bitte bestätige deine E-Mail-Adresse und melde dich dann an.'
+      : 'Cuenta creada. Revisa tu correo para confirmar el registro y luego inicia sesión.';
+  String get loginRegisterErrorPrefix =>
+      isGerman ? 'Fehler bei der Registrierung' : 'Error al registrarse';
+  String get loginSignInErrorPrefix =>
+      isGerman ? 'Fehler bei der Anmeldung' : 'Error al iniciar sesión';
+  String get forgotPasswordTitle =>
+      isGerman ? 'Passwort zurücksetzen' : 'Recuperar contraseña';
+  String get forgotPasswordDescription => isGerman
+      ? 'Wir senden dir einen Link an deine E-Mail-Adresse, um das Passwort zurückzusetzen.'
+      : 'Te enviaremos un enlace a tu correo para restablecer la contraseña.';
+  String get emailLabel => isGerman ? 'E-Mail-Adresse' : 'Correo electrónico';
+  String get passwordLabel => isGerman ? 'Passwort' : 'Contraseña';
+  String get cancelAction => isGerman ? 'Abbrechen' : 'Cancelar';
+  String get sendLinkAction => isGerman ? 'Link senden' : 'Enviar enlace';
+  String get invalidEmailMessage => isGerman
+      ? 'Gib eine gültige E-Mail-Adresse ein.'
+      : 'Escribe un correo electrónico válido.';
+  String resetEmailSent(String email) => isGerman
+      ? 'Link zum Zurücksetzen an $email gesendet. Prüfe deinen Posteingang oder Spam-Ordner.'
+      : 'Correo de recuperación enviado a $email. Revisa tu bandeja o spam.';
+  String resetEmailError(Object error) => isGerman
+      ? 'Link konnte nicht gesendet werden: $error'
+      : 'No se pudo enviar el enlace: $error';
+  String get registerSubtitle => isGerman
+      ? 'Erstelle dein Konto, um zu starten'
+      : 'Crea tu cuenta para empezar';
+  String get loginSubtitle => isGerman
+      ? 'Melde dich an, um fortzufahren'
+      : 'Inicia sesión para continuar';
+  String get forgotPasswordButton =>
+      isGerman ? 'Passwort vergessen' : 'He olvidado la contraseña';
+  String get registerAction => isGerman ? 'Registrieren' : 'Registrarse';
+  String get signInAction => isGerman ? 'Anmelden' : 'Entrar';
+  String get alreadyHaveAccount =>
+      isGerman ? 'Schon ein Konto?' : '¿Ya tienes cuenta?';
+  String get dontHaveAccount =>
+      isGerman ? 'Noch kein Konto?' : '¿No tienes cuenta?';
+  String get signInLink => isGerman ? 'Anmelden' : 'Iniciar sesión';
+
   // Compartir / Importar archivos
   String importingFile(String fileName) =>
       isGerman ? 'Importiere $fileName...' : 'Importando $fileName...';
@@ -54,11 +114,11 @@ class AppStrings {
       ? 'Datei konnte nicht gelesen werden: $fileName'
       : 'No se pudo leer el archivo: $fileName';
   String uploadedActivity(String title) => isGerman
-      ? 'Aktivität "$title" auf Supabase hochgeladen'
-      : 'Actividad "$title" subida a Supabase';
+      ? 'Aktivität "$title" hochgeladen'
+      : 'Actividad "$title" subida';
   String uploadActivityError(String title) => isGerman
-      ? 'Fehler beim Hochladen von "$title" auf Supabase'
-      : 'Error al subir "$title" a Supabase';
+      ? 'Fehler beim Hochladen von "$title"'
+      : 'Error al subir "$title"';
 
   // Feed de actividades
   String get loadingErrorPrefix =>
@@ -71,8 +131,8 @@ class AppStrings {
       : 'Tus últimas rutas y entrenamientos';
   String get defaultActivityTitle =>
       isGerman ? 'Training ohne Titel' : 'Entrenamiento sin título';
-  String get defaultAthleteName => 'Francisco Poyatos';
-  String get defaultLocation => 'Brenes, Sevilla';
+  String get defaultAthleteName => 'Deportista';
+  String get defaultLocation => 'Sevilla';
   String get justNow => isGerman ? 'Gerade eben' : 'Hace un momento';
   String get recentDate => isGerman ? 'Aktuelles Datum' : 'Fecha reciente';
 
@@ -120,14 +180,47 @@ class AppStrings {
   String gpsExcellent(int meters) => isGerman
       ? 'GPS Hervorragend (${meters}m)'
       : 'GPS Excelente (${meters}m)';
-  String gpsGood(int meters) =>
-      isGerman ? 'GPS Gut (${meters}m)' : 'GPS Bueno (${meters}m)';
-  String gpsWeak(int meters) =>
-      isGerman ? 'GPS Schwach (${meters}m)' : 'GPS Débil (${meters}m)';
+  String gpsGood(int meters) => isGerman
+      ? 'GPS Gut (${meters}m)'
+      : 'GPS Bueno (${meters}m)';
+  String gpsWeak(int meters) => isGerman
+      ? 'GPS Schwach (${meters}m)'
+      : 'GPS Débil (${meters}m)';
   String get searchingGps =>
       isGerman ? 'Suche GPS-Signal...' : 'Buscando señal GPS...';
 
   String sportLabel(String sportKey) {
+    final normalized = sportKey.trim().toLowerCase();
+    if (normalized == 'ciclismo' || normalized == 'bicicleta' || normalized == 'cycling' || normalized == 'bike' || normalized == 'mtb' || normalized == 'radfahren') {
+      return isGerman ? 'Radfahren' : 'Ciclismo';
+    }
+    if (normalized == 'running' || normalized == 'correr' || normalized == 'carrera' || normalized == 'laufen') {
+      return isGerman ? 'Laufen' : 'Running';
+    }
+    if (normalized == 'caminata' || normalized == 'caminar' || normalized == 'andar' || normalized == 'walk' || normalized == 'walking' || normalized == 'spaziergang') {
+      return isGerman ? 'Spaziergang' : 'Caminata';
+    }
+    if (normalized == 'senderismo' || normalized == 'trekking' || normalized == 'hiking' || normalized == 'wandern') {
+      return isGerman ? 'Wandern' : 'Senderismo';
+    }
+    if (normalized == 'windsurf' || normalized == 'windsurfen') {
+      return isGerman ? 'Windsurfen' : 'Windsurf';
+    }
+    if (normalized == 'natacion' || normalized == 'natación' || normalized == 'swimming' || normalized == 'schwimmen') {
+      return isGerman ? 'Schwimmen' : 'Natación';
+    }
+    if (normalized == 'remo' || normalized == 'rowing' || normalized == 'rudern') {
+      return isGerman ? 'Rudern' : 'Remo';
+    }
+    if (normalized == 'eliptica' || normalized == 'elíptica' || normalized == 'crosstrainer') {
+      return isGerman ? 'Crosstrainer' : 'Elíptica';
+    }
+    if (normalized == 'gimnasio' || normalized == 'gym' || normalized == 'fitnessstudio') {
+      return isGerman ? 'Fitnessstudio' : 'Gimnasio';
+    }
+    if (normalized == 'esqui' || normalized == 'esquí' || normalized == 'ski' || normalized == 'skifahren' || normalized == 'alpine' || normalized == 'downhill') {
+      return isGerman ? 'Skifahren' : 'Esquí';
+    }
     switch (sportKey) {
       case 'Ciclismo':
         return isGerman ? 'Radfahren' : 'Ciclismo';
@@ -147,6 +240,8 @@ class AppStrings {
         return isGerman ? 'Crosstrainer' : 'Elíptica';
       case 'Gimnasio':
         return isGerman ? 'Fitnessstudio' : 'Gimnasio';
+      case 'Esquí':
+        return isGerman ? 'Skifahren' : 'Esquí';
       default:
         return sportKey;
     }
@@ -202,12 +297,39 @@ class AppStrings {
       ? 'Fehler beim Ändern des Profilbilds: $error'
       : 'Error al cambiar foto de perfil: $error';
 
+  DateTime? _parseTimestampFlexible(dynamic rawDateStr) {
+    if (rawDateStr == null) return null;
+    String s = rawDateStr.toString().trim();
+    if (s.isEmpty) return null;
+
+    s = s.replaceFirst(' ', 'T');
+
+    s = s.replaceFirstMapped(
+      RegExp(r'([+-]\d{2})$'),
+      (m) => '${m.group(1)}:00',
+    );
+
+    s = s.replaceFirstMapped(
+      RegExp(r'(\.\d{6})\d+'),
+      (m) => m.group(1)!,
+    );
+
+    final hasExplicitZone =
+        RegExp(r'(Z|[+-]\d{2}:\d{2})$', caseSensitive: false).hasMatch(s);
+
+    final parsed = DateTime.tryParse(hasExplicitZone ? s : '${s}Z');
+    return parsed?.toLocal();
+  }
+
   String formatActivityDate(dynamic rawDateStr) {
     try {
-      if (rawDateStr == null || rawDateStr.toString().isEmpty) {
+      if (rawDateStr == null || rawDateStr.toString().trim().isEmpty) {
         return justNow;
       }
-      final dt = DateTime.parse(rawDateStr.toString()).toLocal();
+      final dt = _parseTimestampFlexible(rawDateStr);
+      if (dt == null) {
+        return recentDate;
+      }
       const esMonths = [
         'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
         'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
@@ -298,75 +420,116 @@ List<gmaps.LatLng> _decodePolylineForDetail(String encoded) {
   return points;
 }
 
+Widget _buildHomeScreen(bool hasActiveSession) {
+  return hasActiveSession
+      ? const PortadaRemolinoScreen(nextScreen: MainNavigationScreen())
+      : const LoginScreen();
+}
+
+Route<dynamic>? _handleOnGenerateRoute(RouteSettings settings) {
+  final String rawName = settings.name ?? '';
+  final Uri? uri = Uri.tryParse(rawName);
+  final String path = uri?.path ?? rawName;
+  final String? activityId =
+      uri?.queryParameters['id'] ??
+      (settings.arguments is String ? settings.arguments as String : null);
+
+  if (path == '/sport-and-life/activity' || path == '/activity') {
+    if (activityId != null && activityId.trim().isNotEmpty) {
+      pendingActivityIdNotifier.value = activityId.trim();
+    }
+    return MaterialPageRoute<void>(
+      settings: settings,
+      builder: (_) => _buildHomeScreen(hasActiveSessionNotifier.value),
+    );
+  }
+
+  if (path == '/' || path.isEmpty) {
+    return MaterialPageRoute<void>(
+      settings: settings,
+      builder: (_) => _buildHomeScreen(hasActiveSessionNotifier.value),
+    );
+  }
+
+  return null;
+}
+
+Route<dynamic> _handleOnUnknownRoute(RouteSettings settings) {
+  final String rawName = settings.name ?? '';
+  final Uri? uri = Uri.tryParse(rawName);
+  final String? activityId = uri?.queryParameters['id'];
+  if (activityId != null && activityId.trim().isNotEmpty) {
+    pendingActivityIdNotifier.value = activityId.trim();
+  }
+  return MaterialPageRoute<void>(
+    settings: settings,
+    builder: (_) => _buildHomeScreen(hasActiveSessionNotifier.value),
+  );
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Forzar Hybrid Composition en Android para evitar pantalla en blanco con Impeller/Vulkan
   final GoogleMapsFlutterPlatform mapsImplementation =
       GoogleMapsFlutterPlatform.instance;
   if (mapsImplementation is GoogleMapsFlutterAndroid) {
     mapsImplementation.useAndroidViewSurface = true;
   }
 
-  // Inicialización de Supabase con tus credenciales
-  await Supabase.initialize(
-    url: 'https://nksbxroquxrstakvnpbk.supabase.co',
-    anonKey: 'sb_publishable_aP8kSg0l5M_ZpRRZjTj-ew_SFt3Oibz',
-  );
-
+  hasActiveSessionNotifier.value = await NeonApiService.restoreSession();
   await _initDeepLinks();
 
-  runApp(const TeamTrackerApp());
+  runApp(const SportAndLifeApp());
 }
 
-class TeamTrackerApp extends StatelessWidget {
-  const TeamTrackerApp({super.key});
+class SportAndLifeApp extends StatelessWidget {
+  const SportAndLifeApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    // Comprobamos si ya hay una sesión activa en Supabase
-    final session = Supabase.instance.client.auth.currentSession;
-
     return ValueListenableBuilder<Locale?>(
       valueListenable: appLocaleNotifier,
       builder: (context, forcedLocale, _) {
-        return MaterialApp(
-          title: 'TeamTracker',
-          debugShowCheckedModeBanner: false,
-          locale: forcedLocale,
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          supportedLocales: const [
-            Locale('es'),
-            Locale('de'),
-          ],
-          localeResolutionCallback: (locale, supportedLocales) {
-            if (forcedLocale != null) {
-              return forcedLocale;
-            }
-            if (locale != null && locale.languageCode.toLowerCase() == 'de') {
-              return const Locale('de');
-            }
-            return const Locale('es');
+        return ValueListenableBuilder<bool>(
+          valueListenable: hasActiveSessionNotifier,
+          builder: (context, hasActiveSession, _) {
+            return MaterialApp(
+              title: 'Sport & Life',
+              debugShowCheckedModeBanner: false,
+              locale: forcedLocale,
+              localizationsDelegates: const [
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: const [
+                Locale('es'),
+                Locale('de'),
+              ],
+              localeResolutionCallback: (locale, supportedLocales) {
+                if (forcedLocale != null) {
+                  return forcedLocale;
+                }
+                if (locale != null && locale.languageCode.toLowerCase() == 'de') {
+                  return const Locale('de');
+                }
+                return const Locale('es');
+              },
+              theme: ThemeData(
+                brightness: Brightness.dark,
+                scaffoldBackgroundColor: const Color(0xFF0F1115),
+                primaryColor: const Color(0xFFFC5200),
+                colorScheme: ColorScheme.dark(
+                  primary: const Color(0xFFFC5200),
+                  secondary: const Color(0xFFFC5200),
+                  surface: const Color(0xFF1A1D24),
+                ),
+              ),
+              home: _buildHomeScreen(hasActiveSession),
+              onGenerateRoute: _handleOnGenerateRoute,
+              onUnknownRoute: _handleOnUnknownRoute,
+            );
           },
-          theme: ThemeData(
-            brightness: Brightness.dark,
-            scaffoldBackgroundColor: const Color(0xFF0F1115),
-            primaryColor: const Color(0xFFFC5200),
-            colorScheme: ColorScheme.dark(
-              primary: const Color(0xFFFC5200),
-              secondary: const Color(0xFFFC5200),
-              surface: const Color(0xFF1A1D24),
-            ),
-          ),
-          // Si hay sesión va primero a la portada de 6s y luego a MainNavigationScreen;
-          // si no hay sesión, va al login.
-          home: session == null
-              ? const LoginScreen()
-              : const PortadaRemolinoScreen(nextScreen: MainNavigationScreen()),
         );
       },
     );
@@ -380,14 +543,18 @@ class MainNavigationScreen extends StatefulWidget {
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
+class _MainNavigationScreenState extends State<MainNavigationScreen>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   late final List<Widget> _screens;
   bool _isOpeningActivityLink = false;
+  bool _isProcessingSharedFile = false;
+  bool _isSyncingPending = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _screens = [
       const ActivitiesFeedScreen(),
@@ -404,81 +571,167 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ];
 
     pendingActivityIdNotifier.addListener(_handlePendingActivityLink);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _handlePendingActivityLink();
-    });
+    pendingSharedFileNotifier.addListener(_handlePendingSharedFile);
 
     SharedFileService.init(
       onFileReceived: (String filePath) async {
-        if (!mounted) return;
-        final strings = AppStrings.of(context);
-        final fileName = filePath.split('/').last;
-        debugPrint('Archivo compartido listo para importar: $filePath');
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(strings.importingFile(fileName)),
-            backgroundColor: const Color(0xFF1A1D24),
-          ),
-        );
-
-        final importer = ActivityImportService();
-        final parsed = await importer.parseFile(filePath);
-        if (!mounted) return;
-
-        if (parsed == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(strings.couldNotReadFile(fileName)),
-              backgroundColor: Colors.red.shade900,
-            ),
-          );
+        if (!hasActiveSessionNotifier.value ||
+            NeonApiService.currentProfileId == null) {
+          pendingSharedFileNotifier.value = filePath;
           return;
         }
-
-        final ok = await importer.uploadToSupabase(parsed);
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              ok
-                  ? strings.uploadedActivity(parsed.title)
-                  : strings.uploadActivityError(parsed.title),
-            ),
-            backgroundColor: ok ? const Color(0xFF1A1D24) : Colors.red.shade900,
-          ),
-        );
-
-        if (ok) {
-          activitiesRefreshNotifier.value++;
-          setState(() {
-            _currentIndex = 0;
-          });
-        }
+        await _importSharedFile(filePath);
       },
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPendingActivities();
+      _handlePendingActivityLink();
+      _handlePendingSharedFile();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncPendingActivities();
+    }
+  }
+
+  Future<void> _syncPendingActivities() async {
+    if (_isSyncingPending || !mounted) return;
+    if (!NeonApiService.isConfigured || NeonApiService.baseUrl.trim().isEmpty) {
+      return;
+    }
+
+    _isSyncingPending = true;
+    try {
+      final syncService = SportLifeSyncService(
+        workerBaseUrl: NeonApiService.baseUrl,
+      );
+      final report = await syncService.syncPending();
+      if (report.syncedCount > 0 && mounted) {
+        activitiesRefreshNotifier.value++;
+      }
+    } catch (e) {
+      debugPrint('Error sincronizando actividades pendientes: $e');
+    } finally {
+      _isSyncingPending = false;
+    }
+  }
+
+  Future<void> _handlePendingSharedFile() async {
+    final filePath = pendingSharedFileNotifier.value;
+    if (filePath == null || filePath.trim().isEmpty || !mounted) return;
+    if (!hasActiveSessionNotifier.value ||
+        NeonApiService.currentProfileId == null) {
+      return;
+    }
+
+    pendingSharedFileNotifier.value = null;
+    await _importSharedFile(filePath.trim());
+  }
+
+  Future<void> _importSharedFile(String filePath) async {
+    if (_isProcessingSharedFile || !mounted) return;
+    _isProcessingSharedFile = true;
+
+    try {
+      final strings = AppStrings.of(context);
+      final fileName = filePath.split('/').last;
+      debugPrint('Archivo compartido listo para importar: $filePath');
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.importingFile(fileName)),
+          backgroundColor: const Color(0xFF1A1D24),
+        ),
+      );
+
+      final importer = ActivityImportService();
+      final parsed = await importer.parseFile(
+        filePath,
+        languageCode: strings.languageCode,
+      );
+      if (!mounted) return;
+
+      if (parsed == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.couldNotReadFile(fileName)),
+            backgroundColor: Colors.red.shade900,
+          ),
+        );
+        return;
+      }
+
+      bool ok = false;
+      try {
+        ok = await importer.uploadToNeon(
+          parsed,
+          languageCode: strings.languageCode,
+        );
+      } catch (e) {
+        debugPrint('Error subiendo actividad a Neon: $e');
+        ok = false;
+      }
+
+      if (!mounted) return;
+
+      if (ok) {
+        activitiesRefreshNotifier.value++;
+        setState(() {
+          _currentIndex = 0;
+        });
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? strings.uploadedActivity(parsed.title)
+                : strings.uploadActivityError(parsed.title),
+          ),
+          backgroundColor: ok ? const Color(0xFF1A1D24) : Colors.red.shade900,
+        ),
+      );
+    } finally {
+      _isProcessingSharedFile = false;
+    }
   }
 
   Future<void> _handlePendingActivityLink() async {
     final activityId = pendingActivityIdNotifier.value;
-    if (activityId == null || activityId.isEmpty || _isOpeningActivityLink || !mounted) {
+    if (activityId == null ||
+        activityId.isEmpty ||
+        _isOpeningActivityLink ||
+        !mounted) {
       return;
     }
 
     _isOpeningActivityLink = true;
     try {
-      final response = await Supabase.instance.client
-          .from('activities')
-          .select('*')
-          .eq('id', activityId)
-          .maybeSingle();
-
       pendingActivityIdNotifier.value = null;
 
-      if (!mounted || response == null) return;
+      final rawBaseUrl = NeonApiService.baseUrl.trim();
+      if (rawBaseUrl.isEmpty || rawBaseUrl.contains('TU-BACKEND')) return;
+      final baseUrl = rawBaseUrl.endsWith('/')
+          ? rawBaseUrl.substring(0, rawBaseUrl.length - 1)
+          : rawBaseUrl;
 
-      final Map<String, dynamic> activityMap = Map<String, dynamic>.from(response);
+      final uri = Uri.parse('$baseUrl/activities/$activityId');
+      final res = await http.get(uri);
+      if (!mounted || res.statusCode < 200 || res.statusCode >= 300) return;
+
+      final decoded = jsonDecode(res.body);
+      final Map<String, dynamic>? activityMap = decoded is Map<String, dynamic>
+          ? (decoded['activity'] is Map<String, dynamic>
+              ? Map<String, dynamic>.from(decoded['activity'])
+              : Map<String, dynamic>.from(decoded))
+          : null;
+
+      if (activityMap == null) return;
+
       final String? encodedPolyline = activityMap['route_polyline'] as String?;
       final List<gmaps.LatLng> decodedPoints =
           (encodedPolyline != null && encodedPolyline.isNotEmpty)
@@ -508,7 +761,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     pendingActivityIdNotifier.removeListener(_handlePendingActivityLink);
+    pendingSharedFileNotifier.removeListener(_handlePendingSharedFile);
     super.dispose();
   }
 

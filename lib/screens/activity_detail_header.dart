@@ -1,7 +1,11 @@
+﻿import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:http/http.dart' as http;
+import '../main.dart';
+import '../services/neon_api_service.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
+import '../services/share_card_service.dart';
 
 String _sportEmojiForShare(String? rawSport, String title) {
   final combined = '${rawSport ?? ''} $title'
@@ -47,6 +51,10 @@ String _sportEmojiForShare(String? rawSport, String title) {
       combined.contains('ruder')) {
     return '🚣‍♂️';
   }
+  if (combined.contains('esqu') ||
+      combined.contains('ski')) {
+    return '⛷️';
+  }
   if (combined.contains('gimnas') ||
       combined.contains('gym') ||
       combined.contains('eliptic') ||
@@ -61,19 +69,25 @@ class ActivityDetailAppBar extends StatelessWidget
     implements PreferredSizeWidget {
   final Map activity;
   final String currentTitle;
+  final bool isOwner;
   final Function(String) onTitleUpdated;
   final Function(String)? onSportUpdated;
   final VoidCallback onDeleted;
   final Future<File?> Function()? onGenerateShareImage;
+  final List<gmaps.LatLng> routePoints;
+  final IconData sportIcon;
 
   const ActivityDetailAppBar({
     super.key,
     required this.activity,
     required this.currentTitle,
+    required this.isOwner,
     required this.onTitleUpdated,
     this.onSportUpdated,
     required this.onDeleted,
     this.onGenerateShareImage,
+    this.routePoints = const [],
+    this.sportIcon = Icons.directions_bike,
   });
 
   @override
@@ -87,6 +101,7 @@ class ActivityDetailAppBar extends StatelessWidget
     'Natación',
     'Windsurf',
     'Remo',
+    'Esquí',
     'Gimnasio',
     'Elíptica',
   ];
@@ -109,12 +124,28 @@ class ActivityDetailAppBar extends StatelessWidget
     return raw;
   }
 
-  Future<void> _shareActivityWithImage(BuildContext context) async {
-    try {
-      final activityId = activity['id']?.toString() ?? '';
-      final String appDeepLink =
-          'https://fralopo62.github.io/team-tracker/activity?id=$activityId';
+  String _resolveUserId() {
+    final activeId = NeonApiService.activeProfile?.id.trim() ?? '';
+    if (activeId.isNotEmpty) {
+      return activeId;
+    }
+    final activityUserId = activity['user_id']?.toString().trim() ?? '';
+    return activityUserId;
+  }
 
+  String? get _resolvedBaseUrl {
+    final raw = NeonApiService.baseUrl.trim();
+    if (raw.isEmpty || raw.contains('TU-BACKEND')) {
+      return null;
+    }
+    return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
+
+  Future<void> _shareActivityWithImage(BuildContext context) async {
+    if (!isOwner) return;
+
+    try {
+      final bool isDe = context.mounted && AppStrings.of(context).isGerman;
       final String currentSportValue = (activity['sport'] ??
               activity['sport_type'] ??
               activity['activity_type'] ??
@@ -123,53 +154,38 @@ class ActivityDetailAppBar extends StatelessWidget
               '')
           .toString();
       final String emoji = _sportEmojiForShare(currentSportValue, currentTitle);
+      final IconData resolvedIcon =
+          ShareCardService.resolveSportIcon(currentSportValue, currentTitle);
+      final Map<String, dynamic> activityMap = Map<String, dynamic>.from(activity);
 
-      final String shareText = '''
-$emoji *$currentTitle*
-$appDeepLink
-''';
-
-      File? generatedCard;
-      if (onGenerateShareImage != null) {
-        generatedCard = await onGenerateShareImage!();
-      }
-
-      if (generatedCard != null && await generatedCard.exists()) {
-        await Share.shareXFiles(
-          [XFile(generatedCard.path)],
-          text: shareText,
-        );
-        return;
-      }
-
-      final storedPhotos = activity['photos'];
-      if (storedPhotos is List && storedPhotos.isNotEmpty) {
-        final String firstPhotoPath = storedPhotos.first.toString();
-
-        if (firstPhotoPath.startsWith('http')) {
-          await Share.share(shareText);
-        } else {
-          await Share.shareXFiles(
-            [XFile(firstPhotoPath)],
-            text: shareText,
-          );
-        }
-      } else {
-        await Share.share(shareText);
-      }
+      if (!context.mounted) return;
+      await ShareCardService.shareActivity(
+        context: context,
+        activity: activityMap,
+        title: currentTitle,
+        sportValue: currentSportValue,
+        emoji: emoji,
+        routePoints: routePoints,
+        isGerman: isDe,
+        sportIcon: resolvedIcon,
+      );
     } catch (e) {
       if (context.mounted) {
+        final isDe = AppStrings.of(context).isGerman;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al compartir: $e'),
-            backgroundColor: Colors.red,
+            content: Text(
+              isDe ? 'Fehler beim Teilen: ' : 'Error al compartir: ',
+            ),
           ),
         );
       }
     }
   }
-
   Future<void> _editActivityTitle(BuildContext context) async {
+    if (!isOwner) return;
+
+    final bool isDe = AppStrings.of(context).isGerman;
     final TextEditingController editController =
         TextEditingController(text: currentTitle);
     String selectedSport = _initialSportValue();
@@ -187,9 +203,9 @@ $appDeepLink
           builder: (context, setDialogState) {
             return AlertDialog(
               backgroundColor: const Color(0xFF1A1D24),
-              title: const Text(
-                'Editar Actividad',
-                style: TextStyle(
+              title: Text(
+                isDe ? 'Aktivität bearbeiten' : 'Editar Actividad',
+                style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.bold,
                 ),
@@ -209,9 +225,11 @@ $appDeepLink
                       decoration: InputDecoration(
                         filled: true,
                         fillColor: const Color(0xFF252A34),
-                        labelText: 'Nombre de la ruta',
+                        labelText: isDe ? 'Routenname' : 'Nombre de la ruta',
                         labelStyle: const TextStyle(color: Colors.grey),
-                        hintText: 'Escribe el nuevo nombre...',
+                        hintText: isDe
+                            ? 'Neuen Namen eingeben...'
+                            : 'Escribe el nuevo nombre...',
                         hintStyle: const TextStyle(color: Colors.grey),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -220,9 +238,9 @@ $appDeepLink
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text(
-                      'Deporte',
-                      style: TextStyle(
+                    Text(
+                      isDe ? 'Sportart' : 'Deporte',
+                      style: const TextStyle(
                         color: Colors.grey,
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -266,9 +284,9 @@ $appDeepLink
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text(
-                    'CANCELAR',
-                    style: TextStyle(color: Colors.grey),
+                  child: Text(
+                    isDe ? 'ABBRECHEN' : 'CANCELAR',
+                    style: const TextStyle(color: Colors.grey),
                   ),
                 ),
                 ElevatedButton(
@@ -282,9 +300,9 @@ $appDeepLink
                     };
                     Navigator.of(dialogContext).pop();
                   },
-                  child: const Text(
-                    'GUARDAR',
-                    style: TextStyle(color: Colors.white),
+                  child: Text(
+                    isDe ? 'SPEICHERN' : 'GUARDAR',
+                    style: const TextStyle(color: Colors.white),
                   ),
                 ),
               ],
@@ -294,6 +312,7 @@ $appDeepLink
       },
     );
 
+    Future.delayed(const Duration(milliseconds: 500), editController.dispose);
     if (editedResult == null) return;
 
     final String newTitle = (editedResult!['title'] ?? '').trim();
@@ -314,14 +333,27 @@ $appDeepLink
     }
 
     try {
-      final supabase = Supabase.instance.client;
+      final String userId = _resolveUserId();
       final activityId = activity['id'];
+      final String? baseUrl = _resolvedBaseUrl;
 
       if (activityId != null) {
-        await supabase
-            .from('activities')
-            .update(updatePayload)
-            .eq('id', activityId);
+        if (baseUrl != null) {
+          final query = userId.isNotEmpty ? '?userId=$userId' : '';
+          final uri = Uri.parse('$baseUrl/activities/$activityId$query');
+          final headers = <String, String>{
+            'Content-Type': 'application/json',
+            ...NeonApiService().authHeaders(),
+          };
+          final response = await http.patch(
+            uri,
+            headers: headers,
+            body: jsonEncode(updatePayload),
+          );
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw Exception('HTTP ${response.statusCode}: ${response.body}');
+          }
+        }
 
         if (titleChanged) {
           activity['title'] = newTitle;
@@ -333,19 +365,29 @@ $appDeepLink
         }
 
         if (context.mounted) {
+          final nowDe = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Actividad actualizada correctamente.'),
-              backgroundColor: Color(0xFFFC5200),
+            SnackBar(
+              content: Text(
+                nowDe
+                    ? 'Aktivität erfolgreich aktualisiert.'
+                    : 'Actividad actualizada correctamente.',
+              ),
+              backgroundColor: const Color(0xFFFC5200),
             ),
           );
         }
       }
     } catch (e) {
       if (context.mounted) {
+        final nowDe = AppStrings.of(context).isGerman;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al actualizar actividad: $e'),
+            content: Text(
+              nowDe
+                  ? 'Fehler beim Aktualisieren der Aktivität: $e'
+                  : 'Error al actualizar actividad: $e',
+            ),
             backgroundColor: Colors.red,
           ),
         );
@@ -354,30 +396,40 @@ $appDeepLink
   }
 
   Future<void> _confirmAndDeleteActivity(BuildContext context) async {
+    if (!isOwner) return;
+
+    final bool isDe = AppStrings.of(context).isGerman;
+
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           backgroundColor: const Color(0xFF1A1D24),
-          title: const Text(
-            'Eliminar Actividad',
-            style: TextStyle(color: Colors.white),
+          title: Text(
+            isDe ? 'Aktivität löschen' : 'Eliminar Actividad',
+            style: const TextStyle(color: Colors.white),
           ),
-          content: const Text(
-            '¿Estás seguro de que deseas eliminar esta ruta? Esta acción no se puede deshacer.',
-            style: TextStyle(color: Colors.grey),
+          content: Text(
+            isDe
+                ? 'Möchtest du diese Route wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.'
+                : '¿Estás seguro de que deseas eliminar esta ruta? Esta acción no se puede deshacer.',
+            style: const TextStyle(color: Colors.grey),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child:
-                  const Text('CANCELAR', style: TextStyle(color: Colors.grey)),
+              child: Text(
+                isDe ? 'ABBRECHEN' : 'CANCELAR',
+                style: const TextStyle(color: Colors.grey),
+              ),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child:
-                  const Text('ELIMINAR', style: TextStyle(color: Colors.white)),
+              child: Text(
+                isDe ? 'LÖSCHEN' : 'ELIMINAR',
+                style: const TextStyle(color: Colors.white),
+              ),
             ),
           ],
         );
@@ -386,17 +438,33 @@ $appDeepLink
 
     if (confirm == true) {
       try {
-        final supabase = Supabase.instance.client;
+        final String userId = _resolveUserId();
         final activityId = activity['id'];
+        final String? baseUrl = _resolvedBaseUrl;
 
         if (activityId != null) {
-          await supabase.from('activities').delete().eq('id', activityId);
+          if (baseUrl != null) {
+            final query = userId.isNotEmpty ? '?userId=$userId' : '';
+            final uri = Uri.parse('$baseUrl/activities/$activityId$query');
+            final response = await http.delete(
+              uri,
+              headers: NeonApiService().authHeaders(),
+            );
+            if (response.statusCode < 200 || response.statusCode >= 300) {
+              throw Exception('HTTP ${response.statusCode}: ${response.body}');
+            }
+          }
         }
 
         if (context.mounted) {
+          final nowDe = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Actividad eliminada correctamente.'),
+            SnackBar(
+              content: Text(
+                nowDe
+                    ? 'Aktivität erfolgreich gelöscht.'
+                    : 'Actividad eliminada correctamente.',
+              ),
               backgroundColor: Colors.redAccent,
             ),
           );
@@ -404,9 +472,12 @@ $appDeepLink
         }
       } catch (e) {
         if (context.mounted) {
+          final nowDe = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Error al eliminar: $e'),
+              content: Text(
+                nowDe ? 'Fehler beim Löschen: $e' : 'Error al eliminar: $e',
+              ),
               backgroundColor: Colors.red,
             ),
           );
@@ -417,6 +488,8 @@ $appDeepLink
 
   @override
   Widget build(BuildContext context) {
+    final bool isDe = AppStrings.of(context).isGerman;
+
     return AppBar(
       title: Text(
         currentTitle,
@@ -424,21 +497,23 @@ $appDeepLink
       ),
       backgroundColor: const Color(0xFF1A1D24),
       actions: [
-        IconButton(
-          icon: const Icon(Icons.share, color: Color(0xFFFC5200)),
-          tooltip: 'Compartir en WhatsApp',
-          onPressed: () => _shareActivityWithImage(context),
-        ),
-        IconButton(
-          icon: const Icon(Icons.edit, color: Colors.grey),
-          tooltip: 'Editar actividad',
-          onPressed: () => _editActivityTitle(context),
-        ),
-        IconButton(
-          icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-          tooltip: 'Eliminar actividad',
-          onPressed: () => _confirmAndDeleteActivity(context),
-        ),
+        if (isOwner) ...[
+          IconButton(
+            icon: const Icon(Icons.share, color: Color(0xFFFC5200)),
+            tooltip: isDe ? 'Auf WhatsApp teilen' : 'Compartir en WhatsApp',
+            onPressed: () => _shareActivityWithImage(context),
+          ),
+          IconButton(
+            icon: const Icon(Icons.edit, color: Colors.grey),
+            tooltip: isDe ? 'Aktivität bearbeiten' : 'Editar actividad',
+            onPressed: () => _editActivityTitle(context),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            tooltip: isDe ? 'Aktivität löschen' : 'Eliminar actividad',
+            onPressed: () => _confirmAndDeleteActivity(context),
+          ),
+        ],
       ],
     );
   }
@@ -448,33 +523,46 @@ class ActivityAthleteHeaderCard extends StatelessWidget {
   final String athleteName;
   final String? avatarUrl;
   final String locationName;
+  final String? formattedDateTime;
 
   const ActivityAthleteHeaderCard({
     super.key,
     required this.athleteName,
     required this.avatarUrl,
     required this.locationName,
+    this.formattedDateTime,
   });
+
+  ImageProvider? _resolveAvatar(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return NetworkImage(trimmed);
+    }
+    return FileImage(File(trimmed));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final avatarProvider = _resolveAvatar(avatarUrl);
+    final hasDate =
+        formattedDateTime != null && formattedDateTime!.trim().isNotEmpty;
+
     return Container(
       padding: const EdgeInsets.all(14),
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: const Color(0xFF1A1D24),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Row(
         children: [
           CircleAvatar(
             radius: 24,
             backgroundColor: const Color(0xFF252A34),
-            backgroundImage: avatarUrl != null && avatarUrl!.isNotEmpty
-                ? NetworkImage(avatarUrl!)
-                : null,
-            child: (avatarUrl == null || avatarUrl!.isEmpty)
+            backgroundImage: avatarProvider,
+            child: avatarProvider == null
                 ? const Icon(Icons.person, color: Color(0xFFFC5200), size: 26)
                 : null,
           ),
@@ -491,6 +579,29 @@ class ActivityAthleteHeaderCard extends StatelessWidget {
                     color: Colors.white,
                   ),
                 ),
+                if (hasDate) ...[
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.schedule,
+                        size: 12,
+                        color: Colors.grey,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          formattedDateTime!,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 2),
                 Row(
                   children: [
@@ -500,9 +611,13 @@ class ActivityAthleteHeaderCard extends StatelessWidget {
                       color: Color(0xFFFC5200),
                     ),
                     const SizedBox(width: 3),
-                    Text(
-                      locationName,
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    Expanded(
+                      child: Text(
+                        locationName,
+                        style:
+                            const TextStyle(fontSize: 11, color: Colors.grey),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ),
@@ -514,3 +629,8 @@ class ActivityAthleteHeaderCard extends StatelessWidget {
     );
   }
 }
+
+
+
+
+

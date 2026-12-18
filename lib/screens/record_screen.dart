@@ -1,14 +1,15 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import '../main.dart';
 import 'save_screen.dart';
 
-import 'widgets/pro_mode_view.dart';
+import 'widgets/cycle_computer_pro_screen.dart';
 import 'widgets/recording_controls_panel.dart';
 
 class RecordActivityScreen extends StatefulWidget {
@@ -23,6 +24,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
     with WidgetsBindingObserver {
   gmaps.LatLng _currentLocation = const gmaps.LatLng(36.1750, -5.7167);
   gmaps.GoogleMapController? _mapController;
+  bool _hasInitialCameraZoom = false;
   StreamSubscription<Position>? _positionStream;
 
   bool _isProMode = false;
@@ -30,25 +32,27 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
   bool _isPaused = false;
   bool _isAutoPaused = false;
 
-  // Estado de señal / conexión GPS estilo Strava
   bool _gpsSignalLost = false;
   int _secondsWithoutGps = 0;
 
   double _gpsAccuracy = 999.0;
   DateTime? _lastPositionTime;
+  DateTime? _recordingStartTime;
   bool _hasRecentMovement = false;
 
-  String _selectedSport = 'Ciclismo';
+  // Orden solicitado: 1. Caminata, 2. Bicicleta, 3. Running, y luego el resto
+  String _selectedSport = 'Caminata';
   final Map<String, IconData> _sports = {
-    'Ciclismo': Icons.directions_bike,
-    'Running': Icons.directions_run,
     'Caminata': Icons.directions_walk,
+    'Bicicleta': Icons.directions_bike,
+    'Running': Icons.directions_run,
     'Senderismo': Icons.terrain,
     'Windsurf': Icons.surfing,
     'Natación': Icons.pool,
     'Remo': Icons.rowing,
     'Elíptica': Icons.fitness_center,
-    'Gimnasio': Icons.sports_gymnastics,
+    'Gimnasio': Icons.sports,
+    'Esquí': Icons.downhill_skiing,
   };
 
   int _seconds = 0;
@@ -68,23 +72,37 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
   int _stoppedSecondsCounter = 0;
 
   List<gmaps.LatLng> _routePoints = [];
-  final List<TrackpointData> _recordedTrackpoints = [];
+  List<TrackpointData> _recordedTrackpoints = [];
+  List<Map<String, dynamic>>_rawTrackpoints =[];
+
+  bool _checkingDraft = false;
+  bool _draftPromptShown = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initGpsStream();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkPendingDraft();
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      // Al volver a la app, aseguramos que el stream GPS sigue vivo
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      if (_isRecording) {
+        _saveDraftToDisk();
+      }
+    } else if (state == AppLifecycleState.resumed) {
       if (_positionStream == null || _positionStream!.isPaused) {
         _initGpsStream(forceRestart: true);
       }
-      if (_mapController != null && _routePoints.isNotEmpty) {
+      if (!_isRecording && !_draftPromptShown) {
+        _checkPendingDraft();
+      }
+      if (_mapController != null && _hasInitialCameraZoom) {
         _mapController!.animateCamera(
           gmaps.CameraUpdate.newLatLng(_currentLocation),
         );
@@ -98,6 +116,317 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
     _positionStream?.cancel();
     _timer?.cancel();
     super.dispose();
+  }
+
+  double _maxAllowedSpeedForSport(String sport) {
+    switch (sport) {
+      case 'Caminata':
+      case 'Senderismo':
+        return 16.0;
+      case 'Running':
+        return 32.0;
+      case 'Bicicleta':
+        return 85.0;
+      case 'Esquí':
+        return 130.0;
+      default:
+        return 60.0;
+    }
+  }
+
+  Future<File> _getDraftFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/active_recording_draft.json');
+  }
+
+  Future<void> _saveDraftToDisk() async {
+    if (!_isRecording) return;
+    try {
+      final file = await _getDraftFile();
+      final Map<String, dynamic> payload = {
+        'saved_at': DateTime.now().toIso8601String(),
+        'recording_start_time': _recordingStartTime?.toIso8601String(),
+        'selected_sport': _selectedSport,
+        'seconds': _seconds,
+        'total_seconds': _totalSeconds,
+        'distance_km': _distanceKm,
+        'max_speed_recorded': _maxSpeedRecorded,
+        'max_grade_recorded': _maxGradeRecorded,
+        'grade_anchor_altitude': _gradeAnchorAltitude,
+        'grade_anchor_distance_meters': _gradeAnchorDistanceMeters,
+        'current_altitude_meters': _currentAltitudeMeters,
+        'start_temperature': _startTemperature,
+        'route_points': _routePoints
+            .map((p) => {'lat': p.latitude, 'lng': p.longitude})
+            .toList(),
+        'trackpoints': _rawTrackpoints,
+      };
+      await file.writeAsString(jsonEncode(payload), flush: true);
+    } catch (e) {
+      debugPrint('Error guardando borrador local: $e');
+    }
+  }
+
+  Future<void> _clearDraftFile() async {
+    try {
+      final file = await _getDraftFile();
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      debugPrint('Error borrando borrador local: $e');
+    }
+  }
+
+  Future<void> _checkPendingDraft() async {
+    if (_checkingDraft || _isRecording || !mounted) return;
+    _checkingDraft = true;
+    try {
+      final file = await _getDraftFile();
+      if (!await file.exists()) {
+        _checkingDraft = false;
+        return;
+      }
+
+      final content = await file.readAsString();
+      if (content.trim().isEmpty) {
+        await _clearDraftFile();
+        _checkingDraft = false;
+        return;
+      }
+
+      final Map<String, dynamic> data = jsonDecode(content);
+      final int draftSeconds = (data['seconds'] as num?)?.toInt() ?? 0;
+      final int draftTotalSeconds =
+          (data['total_seconds'] as num?)?.toInt() ?? 0;
+      final double draftDistanceKm =
+          (data['distance_km'] as num?)?.toDouble() ?? 0.0;
+      final List<dynamic> rawRoute =
+          (data['route_points'] as List<dynamic>?) ?? [];
+
+      if (draftSeconds <= 0 && draftTotalSeconds <= 0 && rawRoute.isEmpty) {
+        await _clearDraftFile();
+        _checkingDraft = false;
+        return;
+      }
+
+      if (!mounted || _draftPromptShown) {
+        _checkingDraft = false;
+        return;
+      }
+      _draftPromptShown = true;
+
+      final String sport = data['selected_sport']?.toString() ?? 'Caminata';
+      final strings = AppStrings.of(context);
+      final isGerman = strings.isGerman;
+      final sportText = strings.sportLabel(sport);
+
+      final bool? restore = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1D24),
+          title: Text(
+            isGerman
+                ? 'Ungespeicherte Route gefunden'
+                : 'Ruta sin guardar encontrada',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: Text(
+            isGerman
+                ? 'Es wurde ein Entwurf für $sportText (${draftDistanceKm.toStringAsFixed(2)} km · ${_formatTimer(draftSeconds)}) gefunden. Möchtest du ihn fortsetzen?'
+                : 'Se ha encontrado una grabación pendiente de $sportText (${draftDistanceKm.toStringAsFixed(2)} km · ${_formatTimer(draftSeconds)}). ¿Quieres recuperarla?',
+            style: const TextStyle(color: Colors.white70),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(
+                isGerman ? 'Verwerfen' : 'Descartar',
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFC5200),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(
+                isGerman ? 'Wiederherstellen' : 'Recuperar',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (restore == true && mounted) {
+        await _restoreFromDraftMap(data);
+      } else {
+        await _clearDraftFile();
+      }
+    } catch (e) {
+      debugPrint('Error leyendo borrador local: $e');
+    } finally {
+      _checkingDraft = false;
+    }
+  }
+
+  Future<void> _restoreFromDraftMap(Map<String, dynamic> data) async {
+    await _initGpsStream(forceRestart: true);
+
+    final List<dynamic> rawRoute =
+        (data['route_points'] as List<dynamic>?) ?? [];
+    final List<gmaps.LatLng> restoredPoints = rawRoute
+        .map(
+          (item) => gmaps.LatLng(
+            (item['lat'] as num).toDouble(),
+            (item['lng'] as num).toDouble(),
+          ),
+        )
+        .toList();
+
+    final List<dynamic> rawTps =
+        (data['trackpoints'] as List<dynamic>?) ?? [];
+    final List<Map<String, dynamic>> rawTpMaps = <Map<String, dynamic>>[];
+
+    final List<TrackpointData> restoredTps = [];
+
+    for (final item in rawTps) {
+      final double lat = (item['lat'] as num).toDouble();
+      final double lng = (item['lng'] as num).toDouble();
+      final double ele = (item['ele'] as num?)?.toDouble() ?? 0.0;
+      final double dist = (item['dist'] as num?)?.toDouble() ?? 0.0;
+      final double acc = (item['acc'] as num?)?.toDouble() ?? 0.0;
+      final DateTime ts = item['ts'] != null
+          ? DateTime.tryParse(item['ts'].toString()) ?? DateTime.now()
+          : DateTime.now();
+
+      rawTpMaps.add({
+        'lat': lat,
+        'lng': lng,
+        'ele': ele,
+        'ts': ts.toIso8601String(),
+        'dist': dist,
+        'acc': acc,
+      });
+
+      restoredTps.add(
+        TrackpointData(
+          latitude: lat,
+          longitude: lng,
+          elevation: ele,
+          timestamp: ts,
+          distanceFromStart: dist,
+        ),
+      );
+    }
+
+    final String sport = data['selected_sport']?.toString() ?? 'Caminata';
+    final DateTime? parsedStart = data['recording_start_time'] != null
+        ? DateTime.tryParse(data['recording_start_time'].toString())
+        : null;
+
+    setState(() {
+      _selectedSport = _sports.containsKey(sport) ? sport : 'Caminata';
+      _recordingStartTime = parsedStart ?? DateTime.now();
+      _seconds = (data['seconds'] as num?)?.toInt() ?? 0;
+      _totalSeconds = (data['total_seconds'] as num?)?.toInt() ?? _seconds;
+      _distanceKm = (data['distance_km'] as num?)?.toDouble() ?? 0.0;
+      _maxSpeedRecorded =
+          (data['max_speed_recorded'] as num?)?.toDouble() ?? 0.0;
+      _maxGradeRecorded =
+          (data['max_grade_recorded'] as num?)?.toDouble() ?? 0.0;
+      _gradeAnchorAltitude =
+          (data['grade_anchor_altitude'] as num?)?.toDouble();
+      _gradeAnchorDistanceMeters =
+          (data['grade_anchor_distance_meters'] as num?)?.toDouble() ?? 0.0;
+      _currentAltitudeMeters =
+          (data['current_altitude_meters'] as num?)?.toDouble() ?? 0.0;
+      _startTemperature = (data['start_temperature'] as num?)?.toDouble();
+      _routePoints = restoredPoints;
+      _rawTrackpoints = rawTpMaps;
+      _recordedTrackpoints = restoredTps;
+      if (_routePoints.isNotEmpty) {
+        _currentLocation = _routePoints.last;
+      }
+      _isRecording = true;
+      _isPaused = true;
+      _isAutoPaused = false;
+      _gpsSignalLost = false;
+      _secondsWithoutGps = 0;
+      _stoppedSecondsCounter = 0;
+    });
+
+    if (!_isProMode && _mapController != null) {
+      try {
+        _hasInitialCameraZoom = true;
+        _mapController!.moveCamera(
+          gmaps.CameraUpdate.newLatLngZoom(_currentLocation, 17.0),
+        );
+      } catch (_) {}
+    }
+
+    _startRecordingTimer();
+  }
+
+  void _startRecordingTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_isRecording && mounted) {
+        final int msSinceLastPos = _lastPositionTime != null
+            ? DateTime.now().difference(_lastPositionTime!).inMilliseconds
+            : 999999;
+
+        setState(() {
+          _totalSeconds++;
+          if (!_isPaused && !_isAutoPaused) {
+            _seconds++;
+          }
+
+          if (!_isPaused && !_isAutoPaused && _currentSpeedKmh < 1.5) {
+            _stoppedSecondsCounter++;
+            if (_stoppedSecondsCounter >= 5) {
+              _isAutoPaused = true;
+              _currentSpeedKmh = 0.0;
+              _currentGrade = 0.0;
+            }
+          } else if (_isAutoPaused && _currentSpeedKmh >= 1.8) {
+            _isAutoPaused = false;
+            _stoppedSecondsCounter = 0;
+          }
+
+          if (msSinceLastPos > 3000) {
+            _secondsWithoutGps++;
+            if (_currentSpeedKmh > 0) {
+              _currentSpeedKmh = 0.0;
+            }
+            if (_secondsWithoutGps >= 5) {
+              _gpsSignalLost = true;
+            }
+          }
+        });
+
+        if (_totalSeconds % 5 == 0) {
+          _saveDraftToDisk();
+        }
+
+        if (_secondsWithoutGps > 0 && _secondsWithoutGps % 6 == 0) {
+          _initGpsStream(forceRestart: true);
+        }
+
+        if (_totalSeconds % 60 == 0) {
+          _fetchStartTemperature(
+              _currentLocation.latitude, _currentLocation.longitude);
+        }
+      }
+    });
   }
 
   void _showConnectionResumedBanner() {
@@ -151,16 +480,23 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
         } catch (_) {}
       }
 
+      final bool isGerman = mounted && AppStrings.of(context).isGerman;
+
       late LocationSettings locationSettings;
       if (defaultTargetPlatform == TargetPlatform.android) {
         locationSettings = AndroidSettings(
           accuracy: LocationAccuracy.bestForNavigation,
           intervalDuration: const Duration(milliseconds: 500),
           distanceFilter: 0,
-          foregroundNotificationConfig: const ForegroundNotificationConfig(
-            notificationTitle: 'TeamTracker grabando ruta',
-            notificationText: 'Seguimiento GPS activo en segundo plano',
-            notificationChannelName: 'Seguimiento GPS',
+          foregroundNotificationConfig: ForegroundNotificationConfig(
+            notificationTitle: isGerman
+                ? 'Sport & Life zeichnet Route auf'
+                : 'Sport & Life grabando ruta',
+            notificationText: isGerman
+                ? 'GPS-Tracking im Hintergrund aktiv'
+                : 'Seguimiento GPS activo en segundo plano',
+            notificationChannelName:
+                isGerman ? 'GPS-Tracking' : 'Seguimiento GPS',
             enableWakeLock: true,
           ),
         );
@@ -185,7 +521,6 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
               _gpsSignalLost = true;
             });
           }
-          // Reintento suave si el proveedor GPS lanza un error temporal
           Future.delayed(const Duration(seconds: 2), () {
             if (mounted && _isRecording) {
               _initGpsStream(forceRestart: true);
@@ -216,9 +551,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
         }
       }
       client.close();
-    } catch (_) {
-      // Sin conexión a internet no se corta la grabación
-    }
+    } catch (_) {}
   }
 
   void _updateLocation(Position position) {
@@ -234,9 +567,15 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
 
       _gpsSignalLost = false;
       _secondsWithoutGps = 0;
-      _currentLocation = newPos;
       _gpsAccuracy = position.accuracy;
-      _lastPositionTime = now;
+
+      final bool goodAccuracy = position.accuracy > 0 && position.accuracy <= 20.0;
+      final bool usableForTrack = position.accuracy <= 0 || position.accuracy <= 35.0;
+
+      if (usableForTrack || !_hasInitialCameraZoom) {
+        _currentLocation = newPos;
+        _lastPositionTime = now;
+      }
 
       double rawAltitude = position.altitude;
       double correctedAltitude =
@@ -251,39 +590,50 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       }
 
       if (_mapController != null && !_isProMode) {
-        _mapController!.animateCamera(
-          gmaps.CameraUpdate.newLatLng(newPos),
-        );
+        if (!_hasInitialCameraZoom && position.accuracy <= 35.0) {
+          _hasInitialCameraZoom = true;
+          _mapController!.moveCamera(
+            gmaps.CameraUpdate.newLatLngZoom(newPos, 17.0),
+          );
+        } else if (_hasInitialCameraZoom && _isRecording && usableForTrack) {
+          _mapController!.animateCamera(
+            gmaps.CameraUpdate.newLatLng(newPos),
+          );
+        }
       }
 
-      // Velocidad del sensor GPS (m/s -> km/h)
+      if (!usableForTrack && _isRecording) {
+        return;
+      }
+
+      final double maxSportSpeed = _maxAllowedSpeedForSport(_selectedSport);
       double sensorSpeedKmh = position.speed >= 0 ? position.speed * 3.6 : 0.0;
 
-      // Velocidad calculada entre puntos como respaldo fiable
       double deltaMeters = Geolocator.distanceBetween(
         prevPos.latitude,
         prevPos.longitude,
         newPos.latitude,
         newPos.longitude,
       );
+
       double computedSpeedKmh = 0.0;
-      if (prevTime != null) {
+      if (prevTime != null && goodAccuracy) {
         final int elapsedMs = now.difference(prevTime).inMilliseconds;
-        if (elapsedMs > 250 && deltaMeters > 0.8 && deltaMeters <= 120.0) {
+        if (elapsedMs >= 1000 && deltaMeters >= 1.0 && deltaMeters <= 120.0) {
           final double speedMps = deltaMeters / (elapsedMs / 1000.0);
           computedSpeedKmh = speedMps * 3.6;
         }
       }
 
-      // Si hay movimiento real calculado y el sensor reporta 0 o un valor bajo pegado, usamos el calculado
-      double effectiveSpeedKmh;
-      if (computedSpeedKmh >= 1.5 && sensorSpeedKmh < 1.5) {
-        effectiveSpeedKmh = computedSpeedKmh;
-      } else if (sensorSpeedKmh >= 1.5) {
-        effectiveSpeedKmh = sensorSpeedKmh;
-      } else {
-        effectiveSpeedKmh = computedSpeedKmh;
-      }
+      final double safeSensorSpeed =
+          (goodAccuracy && sensorSpeedKmh <= maxSportSpeed)
+              ? sensorSpeedKmh
+              : 0.0;
+      final double safeComputedSpeed =
+          computedSpeedKmh <= maxSportSpeed ? computedSpeedKmh : 0.0;
+
+      double effectiveSpeedKmh =
+          safeComputedSpeed > 0 ? safeComputedSpeed : safeSensorSpeed;
 
       if (effectiveSpeedKmh < 1.2) {
         effectiveSpeedKmh = 0.0;
@@ -294,24 +644,25 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
         _currentGrade = 0.0;
       } else {
         _currentSpeedKmh = effectiveSpeedKmh;
-        if (_currentSpeedKmh > _maxSpeedRecorded && _currentSpeedKmh < 120.0) {
+        if (goodAccuracy &&
+            !_isAutoPaused &&
+            _currentSpeedKmh > _maxSpeedRecorded &&
+            _currentSpeedKmh <= maxSportSpeed) {
           _maxSpeedRecorded = _currentSpeedKmh;
         }
       }
 
-      // --- LÓGICA DE AUTO-PAUSA (solo tras haber empezado a moverse y con margen de 6s) ---
       if (_isRecording && !_isPaused) {
-        if (_currentSpeedKmh >= 1.8 || deltaMeters >= 1.5) {
+        final bool realMovement =
+            _currentSpeedKmh >= 1.8 || (goodAccuracy && deltaMeters >= 2.5);
+        if (realMovement) {
           _hasRecentMovement = true;
           _stoppedSecondsCounter = 0;
           _isAutoPaused = false;
-        } else if (_hasRecentMovement) {
-          _stoppedSecondsCounter++;
-          if (_stoppedSecondsCounter >= 6) {
+        } else if (_currentSpeedKmh < 1.5) {
+          if (_stoppedSecondsCounter >= 5) {
             _isAutoPaused = true;
           }
-        } else {
-          _isAutoPaused = false;
         }
       }
 
@@ -336,6 +687,15 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
             _routePoints.add(newPos);
 
             final double totalDistanceMeters = _distanceKm * 1000.0;
+
+            _rawTrackpoints.add({
+              'lat': position.latitude,
+              'lng': position.longitude,
+              'ele': _currentAltitudeMeters,
+              'ts': now.toIso8601String(),
+              'dist': totalDistanceMeters,
+              'acc': position.accuracy,
+            });
 
             _recordedTrackpoints.add(
               TrackpointData(
@@ -376,6 +736,14 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
           }
         } else {
           _routePoints.add(newPos);
+          _rawTrackpoints.add({
+            'lat': position.latitude,
+            'lng': position.longitude,
+            'ele': _currentAltitudeMeters,
+            'ts': now.toIso8601String(),
+            'dist': 0.0,
+            'acc': position.accuracy,
+          });
           _recordedTrackpoints.add(
             TrackpointData(
               latitude: position.latitude,
@@ -433,7 +801,32 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
     return result;
   }
 
+  void _resetRecordingState() {
+    _isRecording = false;
+    _isPaused = false;
+    _isAutoPaused = false;
+    _gpsSignalLost = false;
+    _secondsWithoutGps = 0;
+    _hasRecentMovement = false;
+    _recordingStartTime = null;
+    _seconds = 0;
+    _totalSeconds = 0;
+    _stoppedSecondsCounter = 0;
+    _distanceKm = 0.0;
+    _currentSpeedKmh = 0.0;
+    _maxSpeedRecorded = 0.0;
+    _currentGrade = 0.0;
+    _maxGradeRecorded = 0.0;
+    _gradeAnchorAltitude = null;
+    _gradeAnchorDistanceMeters = 0.0;
+    _startTemperature = null;
+    _routePoints.clear();
+    _recordedTrackpoints.clear();
+    _rawTrackpoints.clear();
+  }
+
   void _startRecording() async {
+    await _clearDraftFile();
     await _initGpsStream(forceRestart: true);
 
     try {
@@ -448,7 +841,10 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       }
     } catch (_) {}
 
+    final DateTime startTime = DateTime.now();
+
     setState(() {
+      _recordingStartTime = startTime;
       _isRecording = true;
       _isPaused = false;
       _isAutoPaused = false;
@@ -468,51 +864,21 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       _startTemperature = null;
       _routePoints = [_currentLocation];
       _recordedTrackpoints.clear();
+      _rawTrackpoints.clear();
     });
 
-    if (_mapController != null) {
-      _mapController!.animateCamera(
-        gmaps.CameraUpdate.newLatLngZoom(_currentLocation, 16.0),
-      );
+    if (!_isProMode && _mapController != null) {
+      try {
+        _hasInitialCameraZoom = true;
+        _mapController!.moveCamera(
+          gmaps.CameraUpdate.newLatLngZoom(_currentLocation, 17.0),
+        );
+      } catch (_) {}
     }
 
     _fetchStartTemperature(_currentLocation.latitude, _currentLocation.longitude);
-
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_isRecording && mounted) {
-        final int msSinceLastPos = _lastPositionTime != null
-            ? DateTime.now().difference(_lastPositionTime!).inMilliseconds
-            : 999999;
-
-        setState(() {
-          _totalSeconds++;
-          if (!_isPaused && !_isAutoPaused) {
-            _seconds++;
-          }
-
-          if (msSinceLastPos > 3000) {
-            _secondsWithoutGps++;
-            if (_currentSpeedKmh > 0) {
-              _currentSpeedKmh = 0.0;
-            }
-            if (_secondsWithoutGps >= 5) {
-              _gpsSignalLost = true;
-            }
-          }
-        });
-
-        // Si llevamos 6s sin recibir datos GPS mientras grabamos, reenganchamos el stream
-        if (_secondsWithoutGps > 0 && _secondsWithoutGps % 6 == 0) {
-          _initGpsStream(forceRestart: true);
-        }
-
-        if (_totalSeconds % 60 == 0) {
-          _fetchStartTemperature(
-              _currentLocation.latitude, _currentLocation.longitude);
-        }
-      }
-    });
+    _saveDraftToDisk();
+    _startRecordingTimer();
   }
 
   void _pauseRecording() {
@@ -521,6 +887,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       _currentSpeedKmh = 0.0;
       _currentGrade = 0.0;
     });
+    _saveDraftToDisk();
   }
 
   void _resumeRecording() {
@@ -529,31 +896,15 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       _isAutoPaused = false;
       _stoppedSecondsCounter = 0;
     });
+    _saveDraftToDisk();
   }
 
   void _discardRecording() {
     _timer?.cancel();
+    _clearDraftFile();
     final strings = AppStrings.of(context);
     setState(() {
-      _isRecording = false;
-      _isPaused = false;
-      _isAutoPaused = false;
-      _gpsSignalLost = false;
-      _secondsWithoutGps = 0;
-      _hasRecentMovement = false;
-      _seconds = 0;
-      _totalSeconds = 0;
-      _stoppedSecondsCounter = 0;
-      _distanceKm = 0.0;
-      _currentSpeedKmh = 0.0;
-      _maxSpeedRecorded = 0.0;
-      _currentGrade = 0.0;
-      _maxGradeRecorded = 0.0;
-      _gradeAnchorAltitude = null;
-      _gradeAnchorDistanceMeters = 0.0;
-      _startTemperature = null;
-      _routePoints.clear();
-      _recordedTrackpoints.clear();
+      _resetRecordingState();
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -566,7 +917,8 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
 
   void _goToSaveScreen() {
     _timer?.cancel();
-    final strings = AppStrings.of(context);
+    _saveDraftToDisk();
+    final DateTime effectiveStartTime = _recordingStartTime ?? DateTime.now();
 
     double hours = _seconds > 0 ? _seconds / 3600.0 : 0.001;
     double avgSpeed = _distanceKm / hours;
@@ -575,14 +927,13 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
       _maxSpeedRecorded = avgSpeed * 1.5;
     }
 
-    String defaultTitle = strings.defaultRouteTitleForSport(_selectedSport);
     final encodedRoute = _encodePolyline(_routePoints);
 
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => SaveActivityScreen(
-          defaultTitle: defaultTitle,
+          startTime: effectiveStartTime,
           selectedSport: _selectedSport,
           distanceKm: _distanceKm,
           movingSeconds: _seconds,
@@ -593,56 +944,22 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
           encodedRoute: encodedRoute,
           startTemp: _startTemperature,
           trackpoints: _recordedTrackpoints,
-          onSuccess: () {
+          onSuccess: () async {
+            await _clearDraftFile();
+            if (!mounted) return;
             setState(() {
-              _isRecording = false;
-              _isPaused = false;
-              _isAutoPaused = false;
-              _gpsSignalLost = false;
-              _secondsWithoutGps = 0;
-              _hasRecentMovement = false;
-              _seconds = 0;
-              _totalSeconds = 0;
-              _stoppedSecondsCounter = 0;
-              _distanceKm = 0.0;
-              _currentSpeedKmh = 0.0;
-              _maxSpeedRecorded = 0.0;
-              _currentGrade = 0.0;
-              _maxGradeRecorded = 0.0;
-              _gradeAnchorAltitude = null;
-              _gradeAnchorDistanceMeters = 0.0;
-              _startTemperature = null;
-              _routePoints.clear();
-              _recordedTrackpoints.clear();
+              _resetRecordingState();
             });
-
             if (widget.onSaved != null) {
               widget.onSaved!();
             }
           },
-          onDiscard: () {
+          onDiscard: () async {
+            await _clearDraftFile();
+            if (!mounted) return;
             setState(() {
-              _isRecording = false;
-              _isPaused = false;
-              _isAutoPaused = false;
-              _gpsSignalLost = false;
-              _secondsWithoutGps = 0;
-              _hasRecentMovement = false;
-              _seconds = 0;
-              _totalSeconds = 0;
-              _stoppedSecondsCounter = 0;
-              _distanceKm = 0.0;
-              _currentSpeedKmh = 0.0;
-              _maxSpeedRecorded = 0.0;
-              _currentGrade = 0.0;
-              _maxGradeRecorded = 0.0;
-              _gradeAnchorAltitude = null;
-              _gradeAnchorDistanceMeters = 0.0;
-              _startTemperature = null;
-              _routePoints.clear();
-              _recordedTrackpoints.clear();
+              _resetRecordingState();
             });
-
             if (widget.onSaved != null) {
               widget.onSaved!();
             }
@@ -695,9 +1012,9 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1D24).withOpacity(0.9),
+        color: const Color(0xFF1A1D24).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.5)),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -721,7 +1038,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
     return gmaps.GoogleMap(
       initialCameraPosition: gmaps.CameraPosition(
         target: _currentLocation,
-        zoom: 16.0,
+        zoom: 17.0,
       ),
       onMapCreated: (controller) {
         _mapController = controller;
@@ -761,9 +1078,9 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
                   top: true,
                   bottom: false,
                   child: Padding(
-                    padding: EdgeInsets.only(bottom: controlsBottom + 148.0),
+                    padding: EdgeInsets.only(bottom: controlsBottom + 185.0),
                     child: Center(
-                      child: ProModeView(
+                      child: CycleComputerProScreen(
                         currentSpeedKmh: _currentSpeedKmh,
                         distanceKm: _distanceKm,
                         seconds: _seconds,
@@ -791,7 +1108,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1A1D24).withOpacity(0.95),
+                              color: const Color(0xFF1A1D24).withValues(alpha: 0.95),
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(color: Colors.white10),
                             ),
@@ -858,7 +1175,7 @@ class _RecordActivityScreenState extends State<RecordActivityScreen>
                                             fontSize: 8, color: Colors.grey)),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '${_currentSpeedKmh.toStringAsFixed(1)}',
+                                      _currentSpeedKmh.toStringAsFixed(1),
                                       style: const TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.bold,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../main.dart';
 
 class SplashScreen extends StatefulWidget {
   final Widget nextScreen;
@@ -14,11 +15,12 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  Timer? _navigationTimer;
+
   @override
   void initState() {
     super.initState();
-    // Temporizador exacto de 4 segundos antes de pasar al Dashboard
-    Timer(const Duration(seconds: 4), () {
+    _navigationTimer = Timer(const Duration(seconds: 4), () {
       if (mounted) {
         Navigator.pushReplacement(
           context,
@@ -29,7 +31,15 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   @override
+  void dispose() {
+    _navigationTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final bool isGerman = AppStrings.of(context).isGerman;
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F1115),
       body: SafeArea(
@@ -39,9 +49,8 @@ class _SplashScreenState extends State<SplashScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // Título principal elevado en la parte superior
                 const Text(
-                  'TEAMTRACKER',
+                  'SPORT & LIFE',
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w900,
@@ -50,39 +59,46 @@ class _SplashScreenState extends State<SplashScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Tu registro deportivo inteligente',
-                  style: TextStyle(
+                Text(
+                  isGerman
+                      ? 'Dein intelligentes Aktivitätstagebuch'
+                      : 'Tu registro deportivo inteligente',
+                  style: const TextStyle(
                     fontSize: 12,
                     color: Colors.grey,
                     letterSpacing: 1.0,
                   ),
                 ),
                 const SizedBox(height: 35),
-
-                // Contenedor principal con ancho fijo simétrico para alinear todo perfectamente
                 SizedBox(
                   width: 300,
                   child: Column(
                     children: [
-                      // Foto 1 (Arriba, grande)
-                      _buildPhoto('assets/images/foto1.jpg', width: 300, height: 160),
-                      const SizedBox(height: 10), // Pequeño espacio de separación vertical
-                      // Fotos 2 y 3 (Abajo, una al lado de la otra ocupando el mismo ancho total de 300)
+                      _buildPhoto(
+                        'assets/images/foto1.jpg',
+                        width: 300,
+                        height: 160,
+                      ),
+                      const SizedBox(height: 10),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _buildPhoto('assets/images/foto2.jpg', width: 145, height: 110),
-                          _buildPhoto('assets/images/foto3.jpg', width: 145, height: 110),
+                          _buildPhoto(
+                            'assets/images/foto2.jpg',
+                            width: 145,
+                            height: 110,
+                          ),
+                          _buildPhoto(
+                            'assets/images/foto3.jpg',
+                            width: 145,
+                            height: 110,
+                          ),
                         ],
                       ),
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 40),
-
-                // Indicador de carga sutil
                 const SizedBox(
                   width: 28,
                   height: 28,
@@ -100,8 +116,11 @@ class _SplashScreenState extends State<SplashScreen> {
     );
   }
 
-  // Widget auxiliar para dar formato unificado, bordes redondeados y sombras
-  Widget _buildPhoto(String assetPath, {required double width, required double height}) {
+  Widget _buildPhoto(
+    String assetPath, {
+    required double width,
+    required double height,
+  }) {
     return Container(
       width: width,
       height: height,
@@ -110,7 +129,7 @@ class _SplashScreenState extends State<SplashScreen> {
         border: Border.all(color: Colors.white24, width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.4),
+            color: Colors.black.withValues(alpha: 0.4),
             blurRadius: 8,
             offset: const Offset(0, 4),
           ),
@@ -124,7 +143,11 @@ class _SplashScreenState extends State<SplashScreen> {
           errorBuilder: (context, error, stackTrace) {
             return Container(
               color: const Color(0xFF1A1D24),
-              child: const Icon(Icons.image_not_supported, color: Colors.grey, size: 30),
+              child: const Icon(
+                Icons.image_not_supported,
+                color: Colors.grey,
+                size: 30,
+              ),
             );
           },
         ),

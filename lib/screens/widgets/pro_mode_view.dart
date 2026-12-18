@@ -21,10 +21,15 @@ class ProModeView extends StatelessWidget {
     required this.isPaused,
   });
 
-  String _formatTimer(int seconds) {
-    final int h = seconds ~/ 3600;
-    final int m = (seconds % 3600) ~/ 60;
-    final int s = seconds % 60;
+  double _safeDouble(double value, {double fallback = 0.0}) {
+    return value.isFinite ? value : fallback;
+  }
+
+  String _formatTimer(int totalSeconds) {
+    final int safeSec = totalSeconds < 0 ? 0 : totalSeconds;
+    final int h = safeSec ~/ 3600;
+    final int m = (safeSec % 3600) ~/ 60;
+    final int s = safeSec % 60;
     if (h > 0) {
       return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
     }
@@ -34,6 +39,13 @@ class ProModeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    final double speed = _safeDouble(currentSpeedKmh);
+    final double dist = _safeDouble(distanceKm);
+    final double grade = _safeDouble(currentGrade);
+    final double altitude = _safeDouble(currentAltitudeMeters);
+    final double? temp = (startTemperature != null && startTemperature!.isFinite)
+        ? startTemperature
+        : null;
 
     return Container(
       color: const Color(0xFF0F1115),
@@ -48,20 +60,23 @@ class ProModeView extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.speed, color: Color(0xFFFC5200), size: 24),
+                      const Icon(Icons.speed,
+                          color: Color(0xFFFC5200), size: 24),
                       const SizedBox(width: 8),
                       Text(
                         strings.cycleComputerPro,
                         style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                            letterSpacing: 1.5),
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          letterSpacing: 1.5,
+                        ),
                       ),
                     ],
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
                       color: isPaused ? Colors.orange : Colors.green,
                       borderRadius: BorderRadius.circular(12),
@@ -69,37 +84,47 @@ class ProModeView extends StatelessWidget {
                     child: Text(
                       isPaused ? strings.pausedUpper : strings.recordingUpper,
                       style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 10),
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 10,
+                      ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Text(strings.currentSpeedUpper,
-                  style: const TextStyle(
-                      color: Colors.grey, fontSize: 12, letterSpacing: 2)),
+              Text(
+                strings.currentSpeedUpper,
+                style: const TextStyle(
+                  color: Colors.grey,
+                  fontSize: 12,
+                  letterSpacing: 2,
+                ),
+              ),
               const SizedBox(height: 4),
               Text(
-                currentSpeedKmh.toStringAsFixed(1),
+                speed.toStringAsFixed(1),
                 style: const TextStyle(
-                    fontSize: 72,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.greenAccent),
+                  fontSize: 72,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.greenAccent,
+                ),
               ),
               const Text(
                 'km/h',
                 style: TextStyle(
-                    fontSize: 18, color: Colors.grey, fontWeight: FontWeight.bold),
+                  fontSize: 18,
+                  color: Colors.grey,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
                     child: Container(
-                      padding:
-                          const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 14, horizontal: 12),
                       decoration: BoxDecoration(
                         color: const Color(0xFF1A1D24),
                         borderRadius: BorderRadius.circular(20),
@@ -107,21 +132,27 @@ class ProModeView extends StatelessWidget {
                       ),
                       child: Column(
                         children: [
-                          Text(strings.distanceUpper,
-                              style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold)),
+                          Text(
+                            strings.distanceUpper,
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                           const SizedBox(height: 6),
                           Text(
-                            distanceKm.toStringAsFixed(2),
+                            dist.toStringAsFixed(2),
                             style: const TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFFC5200)),
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFFC5200),
+                            ),
                           ),
-                          const Text('km',
-                              style: TextStyle(color: Colors.grey, fontSize: 11)),
+                          const Text(
+                            'km',
+                            style: TextStyle(color: Colors.grey, fontSize: 11),
+                          ),
                         ],
                       ),
                     ),
@@ -129,8 +160,8 @@ class ProModeView extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Container(
-                      padding:
-                          const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 14, horizontal: 12),
                       decoration: BoxDecoration(
                         color: const Color(0xFF1A1D24),
                         borderRadius: BorderRadius.circular(20),
@@ -138,21 +169,27 @@ class ProModeView extends StatelessWidget {
                       ),
                       child: Column(
                         children: [
-                          Text(strings.movingTimeUpper,
-                              style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold)),
+                          Text(
+                            strings.movingTimeUpper,
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                           const SizedBox(height: 6),
                           Text(
                             _formatTimer(seconds),
                             style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white),
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
                           ),
-                          const Text('hh:mm:ss',
-                              style: TextStyle(color: Colors.grey, fontSize: 11)),
+                          const Text(
+                            'hh:mm:ss',
+                            style: TextStyle(color: Colors.grey, fontSize: 11),
+                          ),
                         ],
                       ),
                     ),
@@ -176,55 +213,73 @@ class ProModeView extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.terrain,
-                                size: 12, color: Colors.lightGreenAccent),
+                            const Icon(
+                              Icons.terrain,
+                              size: 12,
+                              color: Colors.lightGreenAccent,
+                            ),
                             const SizedBox(width: 3),
-                            Text(strings.altitudeUpper,
-                                style: const TextStyle(
-                                    color: Colors.grey, fontSize: 10)),
+                            Text(
+                              strings.altitudeUpper,
+                              style: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 10,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${currentAltitudeMeters.toInt()}m',
+                          '${altitude.round()}m',
                           style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.lightGreenAccent),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.lightGreenAccent,
+                          ),
                         ),
                       ],
                     ),
                     Container(height: 25, width: 1, color: Colors.white10),
                     Column(
                       children: [
-                        Text(strings.gradeUpper,
-                            style: const TextStyle(
-                                color: Colors.grey, fontSize: 10)),
+                        Text(
+                          strings.gradeUpper,
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 10,
+                          ),
+                        ),
                         const SizedBox(height: 4),
                         Text(
-                          '${currentGrade.toStringAsFixed(1)} %',
+                          '${grade.toStringAsFixed(1)} %',
                           style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.amber),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.amber,
+                          ),
                         ),
                       ],
                     ),
                     Container(height: 25, width: 1, color: Colors.white10),
                     Column(
                       children: [
-                        Text(strings.temperatureUpper,
-                            style: const TextStyle(
-                                color: Colors.grey, fontSize: 10)),
+                        Text(
+                          strings.temperatureUpper,
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 10,
+                          ),
+                        ),
                         const SizedBox(height: 4),
                         Text(
-                          startTemperature != null
-                              ? '${startTemperature!.toStringAsFixed(1)} °C'
+                          temp != null
+                              ? '${temp.toStringAsFixed(1)} °C'
                               : '-- °C',
                           style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.deepOrangeAccent),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.deepOrangeAccent,
+                          ),
                         ),
                       ],
                     ),

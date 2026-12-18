@@ -1,78 +1,21 @@
-import 'dart:convert';
-import 'dart:io';
+﻿import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import '../main.dart';
+import '../services/neon_api_service.dart';
+import '../features/telemetry/services/elevation_processor.dart';
+import '../features/telemetry/widgets/elevation_speed_chart.dart';
+import '../services/route_tracking_service.dart';
 import 'activity_detail_header.dart';
-import 'activity_detail_map.dart';
 import 'activity_detail_photos.dart';
 import 'activity_detail_metrics.dart';
+import 'activity_detail_map.dart';
 
-IconData _sportIconForShare(String? rawSport) {
-  final s = (rawSport ?? '')
-      .trim()
-      .toLowerCase()
-      .replaceAll('á', 'a')
-      .replaceAll('é', 'e')
-      .replaceAll('í', 'i')
-      .replaceAll('ó', 'o')
-      .replaceAll('ú', 'u')
-      .replaceAll('ä', 'a')
-      .replaceAll('ö', 'o')
-      .replaceAll('ü', 'u');
-
-  if (s.contains('cicl') ||
-      s.contains('bici') ||
-      s.contains('mtb') ||
-      s.contains('bike') ||
-      s.contains('cycling') ||
-      s.contains('radfahr')) {
-    return Icons.directions_bike;
-  }
-  if (s.contains('run') ||
-      s.contains('corr') ||
-      s.contains('trail') ||
-      s.contains('lauf')) {
-    return Icons.directions_run;
-  }
-  if (s.contains('sender') ||
-      s.contains('trek') ||
-      s.contains('hik') ||
-      s.contains('wander')) {
-    return Icons.terrain;
-  }
-  if (s.contains('camin') ||
-      s.contains('andar') ||
-      s.contains('walk') ||
-      s.contains('spazier')) {
-    return Icons.directions_walk;
-  }
-  if (s.contains('natac') || s.contains('swim') || s.contains('schwimm')) {
-    return Icons.pool;
-  }
-  if (s.contains('windsurf') || s.contains('surf')) {
-    return Icons.surfing;
-  }
-  if (s.contains('remo') || s.contains('row') || s.contains('ruder')) {
-    return Icons.rowing;
-  }
-  if (s.contains('eliptic') || s.contains('cross')) {
-    return Icons.fitness_center;
-  }
-  if (s.contains('gimnas') || s.contains('gym') || s.contains('fitness')) {
-    return Icons.sports_gymnastics;
-  }
-
-  return Icons.directions_bike;
-}
 
 class ActivityDetailScreen extends StatefulWidget {
-  final Map activity;
-  final List routePoints;
+  final Map<String, dynamic> activity;
+  final List<gmaps.LatLng> routePoints;
 
   const ActivityDetailScreen({
     super.key,
@@ -87,14 +30,83 @@ class ActivityDetailScreen extends StatefulWidget {
 class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   late String _currentTitle;
   String? _currentSport;
-  final GlobalKey<ActivityDetailMapState> _mapKey =
-      GlobalKey<ActivityDetailMapState>();
 
   @override
   void initState() {
     super.initState();
-    _currentTitle = _cleanTitle(widget.activity['title'] ?? 'Detalle de Ruta');
+    _currentTitle = _cleanTitle(
+      (widget.activity['title'] ?? (WidgetsBinding.instance.platformDispatcher.locale.languageCode.toLowerCase().startsWith('de') ? 'Routendetails' : 'Detalle de Ruta')).toString(),
+    );
     _currentSport = _resolveSportType();
+  }
+
+  static String _normalizeIdentity(String? value) {
+    return (value ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ä', 'a')
+        .replaceAll('ö', 'o')
+        .replaceAll('ü', 'u')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  bool get _isOwner {
+    final profile = NeonApiService.activeProfile;
+    if (profile == null) return false;
+
+    final String activeId = _normalizeIdentity(profile.id);
+    final String activeEmail = _normalizeIdentity(profile.email);
+    final String activeName = _normalizeIdentity(profile.displayName);
+
+    final String ownerId = _normalizeIdentity(
+      (widget.activity['profile_id'] ??
+              widget.activity['user_id'] ??
+              widget.activity['owner_id'] ??
+              widget.activity['athlete_id'] ??
+              '')
+          .toString(),
+    );
+    if (ownerId.isNotEmpty) {
+      return ownerId == activeId ||
+          (activeEmail.isNotEmpty && ownerId == activeEmail);
+    }
+
+    final String ownerEmail = _normalizeIdentity(
+      (widget.activity['athlete_email'] ??
+              widget.activity['user_email'] ??
+              widget.activity['email'] ??
+              '')
+          .toString(),
+    );
+    if (ownerEmail.isNotEmpty && activeEmail.isNotEmpty) {
+      return ownerEmail == activeEmail;
+    }
+
+    final String rawAthleteName =
+        (widget.activity['athlete_name'] ?? '').toString().trim();
+    if (rawAthleteName.isNotEmpty) {
+      final matched = NeonApiService.matchFamilyProfile(
+        displayName: rawAthleteName,
+        email: rawAthleteName.contains('@') ? rawAthleteName : null,
+      );
+      if (matched != null) {
+        return _normalizeIdentity(matched.id) == activeId;
+      }
+
+      final String ownerName = _normalizeIdentity(rawAthleteName);
+      if (ownerName.isNotEmpty && activeName.isNotEmpty) {
+        return ownerName == activeName ||
+            ownerName.startsWith('$activeName ') ||
+            activeName.startsWith('$ownerName ');
+      }
+    }
+
+    return false;
   }
 
   String _cleanTitle(String rawTitle) {
@@ -114,236 +126,128 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     return raw?.toString();
   }
 
-  Future<File?> _generateShareCardImage() async {
-    final snap = await _mapKey.currentState?.captureMapSnapshot();
-    if (snap == null || snap.isEmpty) return null;
-
-    final codec = await ui.instantiateImageCodec(
-      snap,
-      targetWidth: 1080,
-    );
-    final frame = await codec.getNextFrame();
-    final ui.Image mapImage = frame.image;
-
-    const double width = 1080;
-    const double mapBoxHeight = 1180;
-    const double footerHeight = 320;
-    const double totalHeight = mapBoxHeight + footerHeight;
-
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(
-      recorder,
-      const Rect.fromLTWH(0, 0, width, totalHeight),
-    );
-
-    canvas.drawRect(
-      const Rect.fromLTWH(0, 0, width, totalHeight),
-      Paint()..color = const Color(0xFF1A1D24),
-    );
-
-    final double srcW = mapImage.width.toDouble();
-    final double srcH = mapImage.height.toDouble();
-    const double targetRatio = width / mapBoxHeight;
-    final double srcRatio = srcW / srcH;
-
-    late Rect srcRect;
-    if (srcRatio > targetRatio) {
-      final double cropW = srcH * targetRatio;
-      final double offsetX = (srcW - cropW) / 2.0;
-      srcRect = Rect.fromLTWH(offsetX, 0, cropW, srcH);
-    } else {
-      final double cropH = srcW / targetRatio;
-      final double offsetY = (srcH - cropH) / 2.0;
-      srcRect = Rect.fromLTWH(0, offsetY, srcW, cropH);
-    }
-
-    const dstRect = Rect.fromLTWH(0, 0, width, mapBoxHeight);
-    canvas.drawImageRect(mapImage, srcRect, dstRect, Paint());
-
-    canvas.drawRect(
-      const Rect.fromLTWH(0, mapBoxHeight, width, 4),
-      Paint()..color = const Color(0xFFFC5200),
-    );
-
-    // Icono del deporte junto al título
-    final sportType = _currentSport ?? _resolveSportType();
-    final IconData sportIcon = _sportIconForShare(sportType);
-    const double iconSize = 54;
-    const double iconGap = 16;
-
-    final iconPainter = TextPainter(
-      text: TextSpan(
-        text: String.fromCharCode(sportIcon.codePoint),
-        style: TextStyle(
-          fontFamily: sportIcon.fontFamily,
-          package: sportIcon.fontPackage,
-          fontSize: iconSize,
-          color: const Color(0xFFFC5200),
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    final double titleMaxWidth = width - 72 - iconSize - iconGap;
-
-    final titlePainter = TextPainter(
-      text: TextSpan(
-        text: _currentTitle,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 58,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '...',
-    )..layout(maxWidth: titleMaxWidth);
-
-    final double headerTop = mapBoxHeight + 34;
-    iconPainter.paint(
-      canvas,
-      Offset(36, headerTop + ((titlePainter.height - iconPainter.height) / 2)),
-    );
-    titlePainter.paint(
-      canvas,
-      Offset(36 + iconSize + iconGap, headerTop),
-    );
-
-    final double distanceKm = (widget.activity['distance_km'] ?? 0).toDouble();
-    final double ascentM = (widget.activity['ascent_m'] ?? 0).toDouble();
-    final double avgSpeed = (widget.activity['avg_speed_kmh'] ?? 0).toDouble();
-
-    final stats = [
-      (
-        'Distancia',
-        '${distanceKm.toStringAsFixed(2)} km',
-        const Color(0xFFFFAB40),
-      ),
-      (
-        'Desnivel',
-        '${ascentM.toStringAsFixed(0)} m',
-        const Color(0xFF64FFDA),
-      ),
-      (
-        'Vel. Media',
-        '${avgSpeed.toStringAsFixed(1)} km/h',
-        const Color(0xFF69F0AE),
-      ),
+  String? _resolveStartTimeRaw() {
+    final candidates = [
+      widget.activity['start_time'],
+      widget.activity['startTime'],
+      widget.activity['started_at'],
+      widget.activity['created_at'],
     ];
-
-    final double colWidth = (width - 72) / 3;
-    for (int i = 0; i < stats.length; i++) {
-      final (label, value, color) = stats[i];
-      final double x = 36 + (i * colWidth);
-      const double y = mapBoxHeight + 124;
-
-      final labelPainter = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 34,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: colWidth - 10);
-      labelPainter.paint(canvas, Offset(x, y));
-
-      final valuePainter = TextPainter(
-        text: TextSpan(
-          text: value,
-          style: TextStyle(
-            color: color,
-            fontSize: 52,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: colWidth - 10);
-      valuePainter.paint(canvas, Offset(x, y + 48));
+    for (final val in candidates) {
+      if (val != null && val.toString().trim().isNotEmpty) {
+        return val.toString().trim();
+      }
     }
-
-    final ui.Picture picture = recorder.endRecording();
-    final ui.Image finalImage =
-        await picture.toImage(width.toInt(), totalHeight.toInt());
-    final ByteData? pngBytes =
-        await finalImage.toByteData(format: ui.ImageByteFormat.png);
-    if (pngBytes == null) return null;
-
-    final tempDir = await getTemporaryDirectory();
-    final file = File('${tempDir.path}/teamtracker_share_ruta.png');
-    await file.writeAsBytes(pngBytes.buffer.asUint8List());
-    return file;
+    return null;
   }
+
+  String _resolveLocationDisplay(AppStrings strings) {
+    final rawLoc = widget.activity['location'];
+    if (rawLoc != null) {
+      final cleaned = rawLoc.toString().trim();
+      if (cleaned.isNotEmpty && cleaned.toLowerCase() != 'null') {
+        return cleaned;
+      }
+    }
+    return strings.defaultLocation;
+  }
+
+  void _popWithResult(dynamic result) {
+    if (!mounted) return;
+    Navigator.of(context).pop(result);
+  }
+
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final String athleteName =
-        widget.activity['athlete_name'] ?? strings.defaultAthleteName;
-    final String? avatarUrl = widget.activity['avatar_url'];
-    final String locationName =
-        widget.activity['location'] ?? strings.defaultLocation;
+        (widget.activity['athlete_name'] ?? strings.defaultAthleteName)
+            .toString();
+    final String? avatarUrl = widget.activity['avatar_url']?.toString();
+    final String locationName = _resolveLocationDisplay(strings);
+    final String? rawStartTime = _resolveStartTimeRaw();
+    final String formattedDateTime = strings.formatActivityDate(rawStartTime);
     final storedPhotos = widget.activity['photos'];
-    final List initialPhotos = storedPhotos is List ? storedPhotos : [];
-    final String? activityId = widget.activity['id']?.toString();
+    final List<dynamic> initialPhotos =
+        storedPhotos is List ? storedPhotos : const <dynamic>[];
+    final dynamic rawActivityId = widget.activity['id'];
+    final String? activityId = rawActivityId?.toString();
     final String? sportType = _currentSport ?? _resolveSportType();
+    final bool canManageActivity = _isOwner;
 
-    return WillPopScope(
-      onWillPop: () async {
-        Navigator.pop(context, true);
-        return false;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _popWithResult(true);
+        }
       },
       child: Scaffold(
         appBar: ActivityDetailAppBar(
           activity: widget.activity,
           currentTitle: _currentTitle,
+          isOwner: canManageActivity,
           onTitleUpdated: (newTitle) {
+            if (!canManageActivity) return;
             setState(() {
               _currentTitle = newTitle;
             });
           },
           onSportUpdated: (newSport) {
+            if (!canManageActivity) return;
             setState(() {
               _currentSport = newSport;
             });
           },
           onDeleted: () {
-            Navigator.of(context).pop(true);
+            if (!canManageActivity) return;
+            if (rawActivityId != null) {
+              _popWithResult({'deletedId': rawActivityId});
+            } else {
+              _popWithResult(true);
+            }
           },
-          onGenerateShareImage: _generateShareCardImage,
+          routePoints: widget.routePoints,
         ),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           children: [
             ActivityAthleteHeaderCard(
               athleteName: athleteName,
               avatarUrl: avatarUrl,
               locationName: locationName,
+              formattedDateTime:
+                  formattedDateTime.isNotEmpty ? formattedDateTime : null,
             ),
-            ActivityDetailMap(
-              key: _mapKey,
-              routePoints: widget.routePoints,
-            ),
-            const SizedBox(height: 20),
+
             ActivityDetailPhotos(
               activityId: widget.activity['id'],
               initialPhotos: initialPhotos,
             ),
-            const SizedBox(height: 20),
+            if (widget.routePoints.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              ActivityDetailMap(routePoints: widget.routePoints),
+            ],
+            const SizedBox(height: 16),
+            _ActivityTelemetrySection(
+              activityId: activityId,
+              activity: widget.activity,
+              fallbackRoutePoints: widget.routePoints,
+            ),
+            const SizedBox(height: 16),
             ActivityDetailMetrics(activity: widget.activity),
             if (activityId != null) ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               _KmSplitsSection(
                 key: ValueKey('$activityId-$sportType'),
                 activityId: activityId,
                 sportType: sportType,
                 activity: widget.activity,
               ),
+            const SizedBox(height: 16),
             ],
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
           ],
         ),
       ),
@@ -374,8 +278,9 @@ String _formatPaceFromSecondsPerKm(double paceSecPerKm) {
   return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')} /km';
 }
 
-String _formatDurationSeconds(int totalSec) {
-  if (totalSec <= 0) return '--:--';
+String _formatDurationMilliseconds(int totalMs) {
+  if (totalMs <= 0) return '--:--';
+  final totalSec = (totalMs / 1000.0).round();
   final hours = totalSec ~/ 3600;
   final mins = (totalSec % 3600) ~/ 60;
   final secs = totalSec % 60;
@@ -416,6 +321,8 @@ class _KmSplit {
     this.avgElevationMeters,
   });
 
+  bool get isCompleteKm => distanceMeters >= 995.0;
+
   double get distanceKm => distanceMeters / 1000.0;
 
   double get speedKmh {
@@ -428,12 +335,13 @@ class _KmSplit {
 
   double get paceSecondsPerKm {
     if (distanceMeters <= 0) return 0;
-    return duration.inMilliseconds / 1000.0 / (distanceMeters / 1000.0);
+    return (duration.inMilliseconds / 1000.0) / (distanceMeters / 1000.0);
   }
 
   String get formattedPace => _formatPaceFromSecondsPerKm(paceSecondsPerKm);
 
-  String get formattedDuration => _formatDurationSeconds(duration.inSeconds);
+  String get formattedDuration =>
+      _formatDurationMilliseconds(duration.inMilliseconds);
 }
 
 class _TrackSample {
@@ -448,10 +356,10 @@ class _TrackSample {
   });
 }
 
-class _KmSplitsSection extends StatelessWidget {
+class _KmSplitsSection extends StatefulWidget {
   final String activityId;
   final String? sportType;
-  final Map activity;
+  final Map<String, dynamic> activity;
 
   const _KmSplitsSection({
     super.key,
@@ -459,6 +367,36 @@ class _KmSplitsSection extends StatelessWidget {
     required this.sportType,
     required this.activity,
   });
+
+  @override
+  State<_KmSplitsSection> createState() => _KmSplitsSectionState();
+}
+
+class _KmSplitsSectionState extends State<_KmSplitsSection> {
+  late Future<List<_KmSplit>> _splitsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _splitsFuture = _loadSplits();
+  }
+
+  @override
+  void didUpdateWidget(covariant _KmSplitsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activityId != widget.activityId ||
+        oldWidget.sportType != widget.sportType) {
+      _splitsFuture = _loadSplits();
+    }
+  }
+
+  Future<List<_KmSplit>> _loadSplits() {
+    return _fetchSplits(
+      activityId: widget.activityId,
+      sportType: widget.sportType,
+      activity: widget.activity,
+    );
+  }
 
   static bool _isWalkingOrHiking(String? sportType) {
     if (sportType == null) return false;
@@ -483,7 +421,7 @@ class _KmSplitsSection extends StatelessWidget {
 
   static List<_KmSplit> _normalizeSplitsToActivity(
     List<_KmSplit> rawSplits,
-    Map activity,
+    Map<String, dynamic> activity,
   ) {
     if (rawSplits.isEmpty) return const [];
 
@@ -575,7 +513,8 @@ class _KmSplitsSection extends StatelessWidget {
     return result;
   }
 
-  static List<_KmSplit> _parseSplitsFromActivityColumn(Map activity) {
+  static List<_KmSplit> _parseSplitsFromActivityColumn(
+      Map<String, dynamic> activity) {
     final rawSplits = activity['splits'];
     if (rawSplits == null) return const [];
 
@@ -645,54 +584,67 @@ class _KmSplitsSection extends StatelessWidget {
     return _normalizeSplitsToActivity(result, activity);
   }
 
+  static Future<List<dynamic>> _fetchTrackpointsFromNeon(
+    String activityId,
+    Map<String, dynamic> activity,
+  ) async {
+    final inlineTps = activity['trackpoints'];
+    if (inlineTps is List && inlineTps.isNotEmpty) {
+      return inlineTps;
+    }
+    if (inlineTps is String && inlineTps.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(inlineTps);
+        if (decoded is List && decoded.isNotEmpty) {
+          return decoded;
+        }
+      } catch (_) {}
+    }
+
+    if (!NeonApiService.isConfigured) {
+      return const [];
+    }
+
+    try {
+      final api = NeonApiService();
+      final rows = await api.fetchTrackpoints(activityId);
+      return rows;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static Future<List<_KmSplit>> _fetchSplits({
     required String activityId,
     required String? sportType,
-    required Map activity,
+    required Map<String, dynamic> activity,
     bool includePartialLastKm = true,
   }) async {
     if (!_isWalkingOrHiking(sportType)) {
       return const [];
     }
 
-    final rows = <dynamic>[];
-    const int pageSize = 1000;
-    int page = 0;
+    final rows = await _fetchTrackpointsFromNeon(activityId, activity);
 
-    while (true) {
-      final int from = page * pageSize;
-      final int to = from + pageSize - 1;
-
-      final List<dynamic> batch = await Supabase.instance.client
-          .from('activity_trackpoints')
-          .select(
-              'timestamp, distance_from_start, elevation, latitude, longitude')
-          .eq('activity_id', activityId)
-          .order('timestamp', ascending: true)
-          .range(from, to);
-
-      rows.addAll(batch);
-
-      if (batch.length < pageSize) {
-        break;
-      }
-      page++;
-    }
-
-    final parsedRows =<Map<String,dynamic>>[];
+    final parsedRows = <Map<String, dynamic>>[];
     for (final row in rows) {
       if (row is! Map) continue;
-      final rawTs = row['timestamp'];
+      final rawTs = row['timestamp'] ?? row['ts'] ?? row['recorded_at'];
       if (rawTs == null) continue;
       final parsedTime = DateTime.tryParse(rawTs.toString());
       if (parsedTime == null) continue;
 
       parsedRows.add({
         'time': parsedTime.toUtc(),
-        'dist': (row['distance_from_start'] as num?)?.toDouble(),
-        'elev': (row['elevation'] as num?)?.toDouble(),
-        'lat': (row['latitude'] as num?)?.toDouble(),
-        'lng': (row['longitude'] as num?)?.toDouble(),
+        'dist':
+            ((row['distance_from_start'] ?? row['dist'] ?? row['distance_m'])
+                    as num?)
+                ?.toDouble(),
+        'elev': ((row['elevation'] ?? row['ele'] ?? row['altitude']) as num?)
+            ?.toDouble(),
+        'lat': ((row['latitude'] ?? row['lat']) as num?)?.toDouble(),
+        'lng': ((row['longitude'] ?? row['lng'] ?? row['lon']) as num?)
+            ?.toDouble(),
       });
     }
 
@@ -852,24 +804,57 @@ class _KmSplitsSection extends StatelessWidget {
     return sum / values.length;
   }
 
+  Color _colorForSplit(_KmSplit split, List<_KmSplit> allSplits) {
+    const Color partialYellow = Color(0xFFFACC15);
+    const Color fastestGreen = Color(0xFF4ADE80);
+    const Color slowestRed = Color(0xFFF87171);
+    const Color standardBlue = Color(0xFF60A5FA);
+
+    if (!split.isCompleteKm) {
+      return partialYellow;
+    }
+
+    final completePaces = allSplits
+        .where((s) => s.isCompleteKm && s.paceSecondsPerKm > 0)
+        .map((s) => s.paceSecondsPerKm)
+        .toList();
+
+    if (completePaces.length < 2) {
+      return standardBlue;
+    }
+
+    final double minPace = completePaces.reduce(math.min);
+    final double maxPace = completePaces.reduce(math.max);
+
+    if ((maxPace - minPace).abs() < 0.01) {
+      return standardBlue;
+    }
+
+    final double currentPace = split.paceSecondsPerKm;
+    if ((currentPace - minPace).abs() < 0.01) {
+      return fastestGreen;
+    }
+    if ((currentPace - maxPace).abs() < 0.01) {
+      return slowestRed;
+    }
+
+    return standardBlue;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_isWalkingOrHiking(sportType)) {
+    if (!_isWalkingOrHiking(widget.sportType)) {
       return const SizedBox.shrink();
     }
 
     final strings = AppStrings.of(context);
 
     return FutureBuilder<List<_KmSplit>>(
-      future: _fetchSplits(
-        activityId: activityId,
-        sportType: sportType,
-        activity: activity,
-      ),
+      future: _splitsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
+            padding: EdgeInsets.symmetric(vertical: 10),
             child: Center(
               child: CircularProgressIndicator(color: Color(0xFFFC5200)),
             ),
@@ -892,24 +877,24 @@ class _KmSplitsSection extends StatelessWidget {
         return Container(
           decoration: BoxDecoration(
             color: const Color(0xFF1A1D24),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withOpacity(0.08)),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 sectionTitle,
                 style: const TextStyle(
-                  fontSize: 20,
+                  fontSize: 17,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 6),
               ...splits.map((split) {
-                final isPartial = split.distanceMeters < 995.0;
+                final isPartial = !split.isCompleteKm;
                 final kmPartLabel =
                     (split.distanceMeters / 1000).toStringAsFixed(2);
                 final labelKm = isPartial
@@ -918,12 +903,14 @@ class _KmSplitsSection extends StatelessWidget {
                         : 'Tramo final ($kmPartLabel km)')
                     : 'Km ${split.kmNumber}';
 
+                final Color splitColor = _colorForSplit(split, splits);
+
                 return Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
                   decoration: BoxDecoration(
                     border: Border(
                       bottom: BorderSide(
-                        color: Colors.white.withOpacity(0.06),
+                        color: Colors.white.withValues(alpha: 0.06),
                       ),
                     ),
                   ),
@@ -931,49 +918,52 @@ class _KmSplitsSection extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
                           children: [
                             Text(
                               labelKm,
-                              style: const TextStyle(
-                                fontSize: 18,
+                              style: TextStyle(
+                                fontSize: 15,
                                 fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                                color: splitColor,
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '$timeLabel: ${split.formattedDuration} · $stepsLabel: ${split.steps}',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                color: Colors.white70,
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                '$timeLabel: ${split.formattedDuration}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white70,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Text(
                         split.formattedPace,
-                        style: const TextStyle(
-                          fontSize: 19,
+                        style: TextStyle(
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFFFC5200),
+                          color: splitColor,
                         ),
                       ),
                     ],
                   ),
                 );
               }),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
                     stepsLabel,
                     style: const TextStyle(
-                      fontSize: 18,
+                      fontSize: 16,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
@@ -981,7 +971,7 @@ class _KmSplitsSection extends StatelessWidget {
                   Text(
                     '$totalSteps',
                     style: const TextStyle(
-                      fontSize: 21,
+                      fontSize: 18,
                       fontWeight: FontWeight.bold,
                       color: Color(0xFFFC5200),
                     ),
@@ -995,3 +985,215 @@ class _KmSplitsSection extends StatelessWidget {
     );
   }
 }
+
+
+
+class _ActivityTelemetrySection extends StatefulWidget {
+  final String? activityId;
+  final Map<String, dynamic> activity;
+  final List<gmaps.LatLng> fallbackRoutePoints;
+
+  const _ActivityTelemetrySection({
+    required this.activityId,
+    required this.activity,
+    required this.fallbackRoutePoints,
+  });
+
+  @override
+  State<_ActivityTelemetrySection> createState() => _ActivityTelemetrySectionState();
+}
+
+class _ActivityTelemetrySectionState extends State<_ActivityTelemetrySection> {
+  final ElevationProcessor _elevationProcessor = const ElevationProcessor();
+  int? _selectedIndex;
+  bool _loading = true;
+  List<RoutePoint> _routePoints = const [];
+  List<TelemetrySeriesItem> _seriesItems = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTelemetry();
+  }
+
+  Future<void> _loadTelemetry() async {
+    List<dynamic> rows = const [];
+    final inlineTps = widget.activity['trackpoints'];
+    if (inlineTps is List && inlineTps.isNotEmpty) {
+      rows = inlineTps;
+    } else if (inlineTps is String && inlineTps.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(inlineTps);
+        if (decoded is List && decoded.isNotEmpty) {
+          rows = decoded;
+        }
+      } catch (_) {}
+    }
+
+    final id = widget.activityId;
+    if (rows.isEmpty && id != null && id.isNotEmpty && NeonApiService.isConfigured) {
+      try {
+        rows = await NeonApiService().fetchTrackpoints(id);
+      } catch (_) {
+        rows = const [];
+      }
+    }
+
+    final parsedPoints = <RoutePoint>[];
+    final parsedItems = <TelemetrySeriesItem>[];
+    double accKm = 0.0;
+    double? prevLat;
+    double? prevLng;
+    DateTime? prevTime;
+
+    for (int i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      if (row is! Map) continue;
+
+      final lat = ((row['latitude'] ?? row['lat']) as num?)?.toDouble();
+      final lng = ((row['longitude'] ?? row['lng'] ?? row['lon']) as num?)?.toDouble();
+      if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) continue;
+
+      final elev = ((row['elevation'] ?? row['ele'] ?? row['altitude']) as num?)
+          ?.toDouble();
+      final rawDist =
+          ((row['distance_from_start'] ?? row['dist'] ?? row['distance_m']) as num?)
+              ?.toDouble();
+      final rawSpeedMs =
+          ((row['speed_ms'] ?? row['speed']) as num?)?.toDouble();
+      final rawTs = row['timestamp'] ?? row['ts'] ?? row['recorded_at'];
+      final ts = rawTs != null ? DateTime.tryParse(rawTs.toString()) : null;
+
+      if (rawDist != null && rawDist.isFinite && rawDist >= 0) {
+        accKm = rawDist / 1000.0;
+      } else if (prevLat != null && prevLng != null) {
+        accKm += _haversineKm(prevLat, prevLng, lat, lng);
+      }
+
+      double? speedKmh;
+      if (rawSpeedMs != null && rawSpeedMs.isFinite && rawSpeedMs >= 0) {
+        speedKmh = rawSpeedMs * 3.6;
+      } else if (prevLat != null &&
+          prevLng != null &&
+          ts != null &&
+          prevTime != null) {
+        final dtSec = ts.difference(prevTime).inMilliseconds / 1000.0;
+        if (dtSec > 0) {
+          final segKm = _haversineKm(prevLat, prevLng, lat, lng);
+          speedKmh = (segKm / (dtSec / 3600.0)).clamp(0.0, 140.0);
+        }
+      }
+
+      parsedPoints.add(RoutePoint(lat: lat, lng: lng, elevationM: elev));
+      parsedItems.add(
+        TelemetrySeriesItem(
+          distanceKm: accKm,
+          elevationM: elev,
+          speedKmh: speedKmh,
+        ),
+      );
+
+      prevLat = lat;
+      prevLng = lng;
+      prevTime = ts;
+    }
+
+    if (parsedPoints.isEmpty && widget.fallbackRoutePoints.isNotEmpty) {
+      double fallbackKm = 0.0;
+      for (int i = 0; i < widget.fallbackRoutePoints.length; i++) {
+        final p = widget.fallbackRoutePoints[i];
+        if (i > 0) {
+          final prev = widget.fallbackRoutePoints[i - 1];
+          fallbackKm += _haversineKm(prev.latitude, prev.longitude, p.latitude, p.longitude);
+        }
+        parsedPoints.add(RoutePoint(lat: p.latitude, lng: p.longitude));
+        parsedItems.add(TelemetrySeriesItem(distanceKm: fallbackKm));
+      }
+    }
+
+    final totalSeriesKm = parsedItems.isNotEmpty ? parsedItems.last.distanceKm : 0.0;
+    final smoothedPoints = _elevationProcessor.buildAdaptiveRoutePoints(parsedPoints, distanceKm: totalSeriesKm);
+    final smoothedElevs = _elevationProcessor.smoothElevationSeries(
+      parsedItems.map((e) => e.elevationM).toList(),
+      distanceKm: totalSeriesKm,
+    );
+
+    final finalItems = <TelemetrySeriesItem>[
+      for (int i = 0; i < parsedItems.length; i++)
+        TelemetrySeriesItem(
+          distanceKm: parsedItems[i].distanceKm,
+          elevationM: smoothedElevs[i] ?? parsedItems[i].elevationM,
+          speedKmh: parsedItems[i].speedKmh,
+        ),
+    ];
+
+    if (!mounted) return;
+    setState(() {
+      _routePoints = smoothedPoints;
+      _seriesItems = finalItems;
+      _loading = false;
+    });
+  }
+
+  static double _haversineKm(
+    double lat1,
+    double lon1,
+    double lat2,
+    double lon2,
+  ) {
+    const r = 6371.0;
+    final dLat = (lat2 - lat1) * math.pi / 180.0;
+    final dLon = (lon2 - lon1) * math.pi / 180.0;
+    final a = math.pow(math.sin(dLat / 2), 2) +
+        math.cos(lat1 * math.pi / 180.0) *
+            math.cos(lat2 * math.pi / 180.0) *
+            math.pow(math.sin(dLon / 2), 2);
+    return 2 * r * math.asin(math.sqrt(a.clamp(0.0, 1.0)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const SizedBox(
+        height: 80,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_routePoints.isEmpty && _seriesItems.length < 2) {
+      return const SizedBox.shrink();
+    }
+
+    final isGerman = Localizations.localeOf(context).languageCode.toLowerCase() == 'de';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_seriesItems.length >= 2) ...[
+          ElevationSpeedChart(
+            items: _seriesItems,
+            selectedIndex: _selectedIndex,
+            height: 175,
+            mode: ElevationChartMode.elevation,
+            isGerman: isGerman,
+            onSelectIndex: (idx) => setState(() => _selectedIndex = idx),
+          ),
+          const SizedBox(height: 12),
+          ElevationSpeedChart(
+            items: _seriesItems,
+            selectedIndex: _selectedIndex,
+            height: 175,
+            mode: ElevationChartMode.speed,
+            isGerman: isGerman,
+            onSelectIndex: (idx) => setState(() => _selectedIndex = idx),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+
+
+
+
+
+

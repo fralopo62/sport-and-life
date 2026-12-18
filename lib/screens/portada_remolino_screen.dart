@@ -1,11 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'activities_screen.dart';
+import '../main.dart';
+import 'activities_feed_screen.dart';
 
 class PortadaRemolinoScreen extends StatefulWidget {
   final Widget nextScreen;
@@ -21,7 +18,7 @@ class PortadaRemolinoScreen extends StatefulWidget {
 
 class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
     with TickerProviderStateMixin {
-  static const String _bucketName = 'activity_photos';
+  static const String _brandLogoAsset = 'assets/images/logo_sport_and_life.png';
   static const List<String> _assetPaths = [
     'assets/images/foto1.jpg',
     'assets/images/foto2.jpg',
@@ -36,7 +33,6 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
 
   Timer? _exitTimer;
   bool _navigated = false;
-  List<String?> _supabaseUrls = [null, null, null];
 
   @override
   void initState() {
@@ -88,54 +84,33 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
 
     // Precarga actividades en segundo plano durante los 6 segundos de portada
     ActivitiesFeedScreen.preloadActivities();
-    _syncPhotosToSupabaseStorage();
   }
 
-  Future<void> _syncPhotosToSupabaseStorage() async {
-    try {
-      final supabase = Supabase.instance.client;
-      final tempDir = await getTemporaryDirectory();
-      final List<String?> resolvedUrls =
-          List<String?>.filled(_assetPaths.length, null);
+  Widget _buildSwirlAnimated({
+    required Widget child,
+    double maxOpacity = 1.0,
+    bool reverseAngle = false,
+  }) {
+    return AnimatedBuilder(
+      animation: _swirlController,
+      builder: (context, builtChild) {
+        final double s = _scaleAnimation.value;
+        final double angle = reverseAngle
+            ? -_swirlAngleAnimation.value
+            : _swirlAngleAnimation.value;
+        final matrix = Matrix4.diagonal3Values(s, s, 1.0)..rotateZ(angle);
 
-      for (int i = 0; i < _assetPaths.length; i++) {
-        final assetPath = _assetPaths[i];
-        final fileName = 'portada/foto_${i + 1}.jpg';
-
-        final byteData = await rootBundle.load(assetPath);
-        final tempFile = File('${tempDir.path}/portada_foto_${i + 1}.jpg');
-        await tempFile.writeAsBytes(
-          byteData.buffer.asUint8List(
-            byteData.offsetInBytes,
-            byteData.lengthInBytes,
+        return Opacity(
+          opacity: (_opacityAnimation.value * maxOpacity).clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: builtChild,
           ),
-          flush: true,
         );
-
-        await supabase.storage.from(_bucketName).upload(
-              fileName,
-              tempFile,
-              fileOptions: const FileOptions(
-                cacheControl: '3600',
-                upsert: true,
-              ),
-            );
-
-        final signedUrl = await supabase.storage
-            .from(_bucketName)
-            .createSignedUrl(fileName, 60 * 60 * 24 * 365);
-
-        resolvedUrls[i] = signedUrl;
-      }
-
-      if (mounted) {
-        setState(() {
-          _supabaseUrls = resolvedUrls;
-        });
-      }
-    } catch (_) {
-      // Mantiene los assets locales si no hay red o falla el bucket
-    }
+      },
+      child: child,
+    );
   }
 
   Widget _buildPhotoWidget({
@@ -145,42 +120,25 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
     required double radius,
   }) {
     final String assetPath = _assetPaths[index];
-    final String? remoteUrl = _supabaseUrls[index];
 
-    final Widget imageChild = remoteUrl != null
-        ? Image.network(
-            remoteUrl,
-            width: width,
-            height: height,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => Image.asset(
-              assetPath,
-              width: width,
-              height: height,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-            ),
-          )
-        : Image.asset(
-            assetPath,
-            width: width,
-            height: height,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            errorBuilder: (_, __, ___) => Container(
-              width: width,
-              height: height,
-              color: const Color(0xFF1A1D24),
-              alignment: Alignment.center,
-              child: Text(
-                assetPath,
-                style: const TextStyle(color: Colors.white54, fontSize: 11),
-                textAlign: TextAlign.center,
-              ),
-            ),
-          );
+    final Widget imageChild = Image.asset(
+      assetPath,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      alignment: Alignment.topCenter,
+      errorBuilder: (_, __, ___) => Container(
+        width: width,
+        height: height,
+        color: const Color(0xFF1A1D24),
+        alignment: Alignment.center,
+        child: Text(
+          assetPath,
+          style: const TextStyle(color: Colors.white54, fontSize: 11),
+          textAlign: TextAlign.center,
+        ),
+      ),
+    );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -217,9 +175,12 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final topPhotoWidth = screenWidth * 0.75;
-    final bottomPhotoWidth = (topPhotoWidth - 12) / 2;
+    final strings = AppStrings.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final screenWidth = size.width;
+    final logoSize = math.min(screenWidth * 0.86, size.height * 0.34);
+    final topPhotoWidth = screenWidth * 0.68;
+    final bottomPhotoWidth = (topPhotoWidth - 10) / 2;
 
     return Scaffold(
       backgroundColor: const Color(0xFF090A0D),
@@ -230,35 +191,45 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
           child: Stack(
             alignment: Alignment.center,
             children: [
+              // 1. Fondo animado con puntos, bicicletas y zapatillas
               Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: _bgController,
-                  builder: (context, _) {
-                    return CustomPaint(
-                      painter: _NeonSportsBackgroundPainter(
-                        phase: _bgController.value,
-                      ),
-                    );
-                  },
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _bgController,
+                    builder: (context, _) {
+                      return CustomPaint(
+                        painter: _NeonSportsBackgroundPainter(
+                          phase: _bgController.value,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
-              Center(
-                child: AnimatedBuilder(
-                  animation: _swirlController,
-                  builder: (context, child) {
-                    final matrix = Matrix4.identity()
-                      ..scale(_scaleAnimation.value, _scaleAnimation.value, 1.0)
-                      ..rotateZ(_swirlAngleAnimation.value);
 
-                    return Opacity(
-                      opacity: _opacityAnimation.value,
-                      child: Transform(
-                        alignment: Alignment.center,
-                        transform: matrix,
-                        child: child,
+              // 2. Logo arriba con remolino en sentido contrario y transparencia suave
+              Align(
+                alignment: const Alignment(0, -0.56),
+                child: IgnorePointer(
+                  child: _buildSwirlAnimated(
+                    maxOpacity: 1.0,
+                    reverseAngle: true,
+                    child: SizedBox(
+                      width: logoSize,
+                      height: logoSize,
+                      child: Image.asset(
+                        _brandLogoAsset,
+                        fit: BoxFit.contain,
                       ),
-                    );
-                  },
+                    ),
+                  ),
+                ),
+              ),
+
+              // 3. Fotos desplazadas hacia abajo con su remolino
+              Align(
+                alignment: const Alignment(0, 0.44),
+                child: _buildSwirlAnimated(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -266,10 +237,10 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
                       _buildPhotoWidget(
                         index: 0,
                         width: topPhotoWidth,
-                        height: topPhotoWidth * 0.62,
+                        height: topPhotoWidth * 0.56,
                         radius: 16,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       SizedBox(
                         width: topPhotoWidth,
                         child: Row(
@@ -278,19 +249,34 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
                             _buildPhotoWidget(
                               index: 1,
                               width: bottomPhotoWidth,
-                              height: bottomPhotoWidth * 1.05,
+                              height: bottomPhotoWidth * 0.92,
                               radius: 14,
                             ),
                             _buildPhotoWidget(
                               index: 2,
                               width: bottomPhotoWidth,
-                              height: bottomPhotoWidth * 1.05,
+                              height: bottomPhotoWidth * 0.92,
                               radius: 14,
                             ),
                           ],
                         ),
                       ),
                     ],
+                  ),
+                ),
+              ),
+
+              // 4. Indicación inferior para avanzar
+              Positioned(
+                bottom: 24,
+                right: 20,
+                child: Text(
+                  strings.isGerman
+                      ? 'Tippen zum Fortfahren'
+                      : 'Toca para continuar',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.45),
+                    fontSize: 12,
                   ),
                 ),
               ),
@@ -302,6 +288,40 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
   }
 }
 
+class _BgDotSpec {
+  final double relX;
+  final double relY;
+  final double radius;
+  final double speed;
+  final double offset;
+  final bool isEven;
+
+  const _BgDotSpec({
+    required this.relX,
+    required this.relY,
+    required this.radius,
+    required this.speed,
+    required this.offset,
+    required this.isEven,
+  });
+}
+
+class _BgIconSpec {
+  final double relX;
+  final double relY;
+  final double angle;
+  final double scale;
+  final bool isMtb;
+
+  const _BgIconSpec({
+    required this.relX,
+    required this.relY,
+    required this.angle,
+    required this.scale,
+    required this.isMtb,
+  });
+}
+
 class _NeonSportsBackgroundPainter extends CustomPainter {
   final double phase;
 
@@ -310,63 +330,89 @@ class _NeonSportsBackgroundPainter extends CustomPainter {
   static const Color _neonOrange = Color(0xFFFF6A00);
   static const Color _neonAmber = Color(0xFFFF9E2C);
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  static final List<_BgDotSpec> _dots = _generateDots();
+  static final List<_BgIconSpec> _icons = _generateIcons();
+
+  static List<_BgDotSpec> _generateDots() {
     final rng = math.Random(404);
+    return List<_BgDotSpec>.generate(52, (i) {
+      return _BgDotSpec(
+        relX: rng.nextDouble(),
+        relY: rng.nextDouble(),
+        radius: 1.5 + rng.nextDouble() * 2.3,
+        speed: 1.0 + rng.nextInt(3),
+        offset: rng.nextDouble() * math.pi * 2,
+        isEven: i.isEven,
+      );
+    });
+  }
 
-    const int dotCount = 52;
-    for (int i = 0; i < dotCount; i++) {
-      final dx = rng.nextDouble() * size.width;
-      final dy = rng.nextDouble() * size.height;
-      final radius = 1.5 + rng.nextDouble() * 2.3;
-      final speed = 1.0 + rng.nextInt(3);
-      final offset = rng.nextDouble() * math.pi * 2;
-
-      final blink = 0.5 + 0.5 * math.sin(phase * math.pi * 2 * speed + offset);
-      final alpha = (0.2 + blink * 0.75).clamp(0.0, 1.0);
-
-      final glowPaint = Paint()
-        ..color = _neonAmber.withOpacity((alpha * 0.55).clamp(0.0, 1.0))
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-
-      final corePaint = Paint()
-        ..color = (i.isEven ? _neonOrange : _neonAmber).withOpacity(alpha);
-
-      canvas.drawCircle(Offset(dx, dy), radius * 2.2, glowPaint);
-      canvas.drawCircle(Offset(dx, dy), radius, corePaint);
-    }
-
-    final List<Offset> placedCenters = [];
-    const double minDistance = 88.0;
-    const int targetIcons = 22;
+  static List<_BgIconSpec> _generateIcons() {
+    final rng = math.Random(808);
+    final List<Offset> placedNormalized = [];
+    final List<_BgIconSpec> result = [];
+    const double minNormDist = 0.11;
     int attempts = 0;
 
-    while (placedCenters.length < targetIcons && attempts < 400) {
+    while (result.length < 30 && attempts < 600) {
       attempts++;
-      final x = 24 + rng.nextDouble() * (size.width - 48);
-      final y = 28 + rng.nextDouble() * (size.height - 56);
-      final candidate = Offset(x, y);
+      final rx = 0.05 + rng.nextDouble() * 0.90;
+      final ry = 0.05 + rng.nextDouble() * 0.90;
+      final candidate = Offset(rx, ry);
 
-      final tooClose = placedCenters.any(
-        (existing) => (existing - candidate).distance < minDistance,
+      final tooClose = placedNormalized.any(
+        (existing) => (existing - candidate).distance < minNormDist,
       );
       if (tooClose) continue;
 
-      placedCenters.add(candidate);
+      placedNormalized.add(candidate);
+      result.add(
+        _BgIconSpec(
+          relX: rx,
+          relY: ry,
+          angle: (rng.nextDouble() - 0.5) * 1.2,
+          scale: 0.88 + rng.nextDouble() * 0.24,
+          isMtb: rng.nextBool(),
+        ),
+      );
+    }
+    return result;
+  }
 
-      final idx = placedCenters.length - 1;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final haloPaint = Paint()..style = PaintingStyle.fill;
+    final corePaint = Paint()..style = PaintingStyle.fill;
+
+    for (final dot in _dots) {
+      final dx = dot.relX * size.width;
+      final dy = dot.relY * size.height;
+      final blink =
+          0.5 + 0.5 * math.sin(phase * math.pi * 2 * dot.speed + dot.offset);
+      final alpha = (0.2 + blink * 0.75).clamp(0.0, 1.0);
+
+      haloPaint.color =
+          _neonAmber.withValues(alpha: (alpha * 0.22).clamp(0.0, 1.0));
+      corePaint.color =
+          (dot.isEven ? _neonOrange : _neonAmber).withValues(alpha: alpha);
+
+      canvas.drawCircle(Offset(dx, dy), dot.radius * 2.4, haloPaint);
+      canvas.drawCircle(Offset(dx, dy), dot.radius, corePaint);
+    }
+
+    for (int idx = 0; idx < _icons.length; idx++) {
+      final icon = _icons[idx];
       final driftX = math.cos(phase * math.pi * 2 + idx * 1.3) * 3.5;
       final driftY = math.sin(phase * math.pi * 2 + idx * 1.9) * 3.5;
-      final center = Offset(x + driftX, y + driftY);
+      final center = Offset(
+        icon.relX * size.width + driftX,
+        icon.relY * size.height + driftY,
+      );
 
-      final tilt = (rng.nextDouble() - 0.5) * 1.2;
-      final scale = 0.88 + rng.nextDouble() * 0.24;
-      final isMtb = rng.nextBool();
-
-      if (isMtb) {
-        _drawSmallMtb(canvas, center, angle: tilt, scale: scale);
+      if (icon.isMtb) {
+        _drawSmallMtb(canvas, center, angle: icon.angle, scale: icon.scale);
       } else {
-        _drawSmallSneaker(canvas, center, angle: tilt, scale: scale);
+        _drawSmallSneaker(canvas, center, angle: icon.angle, scale: icon.scale);
       }
     }
   }
@@ -392,18 +438,17 @@ class _NeonSportsBackgroundPainter extends CustomPainter {
 
     final glow = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.2
+      ..strokeWidth = 3.4
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..color = _neonOrange.withOpacity(0.22)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      ..color = _neonOrange.withValues(alpha: 0.18);
 
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.65
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..color = _neonOrange.withOpacity(0.68);
+      ..color = _neonOrange.withValues(alpha: 0.68);
 
     for (final paint in [glow, stroke]) {
       canvas.drawCircle(rearWheel, wheelR, paint);
@@ -448,18 +493,17 @@ class _NeonSportsBackgroundPainter extends CustomPainter {
 
     final glow = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.2
+      ..strokeWidth = 3.4
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..color = _neonAmber.withOpacity(0.22)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      ..color = _neonAmber.withValues(alpha: 0.18);
 
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.65
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..color = _neonAmber.withOpacity(0.68);
+      ..color = _neonAmber.withValues(alpha: 0.68);
 
     final upperAndSole = Path()
       ..moveTo(-14, 5)

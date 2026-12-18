@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../main.dart';
+import '../services/neon_api_service.dart';
 import 'portada_remolino_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -11,6 +11,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final NeonApiService _neonApi = NeonApiService();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
@@ -18,19 +19,20 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
 
   String _cleanError(Object e) {
-    if (e is AuthException) return e.message;
-    return e.toString();
+    final msg = e.toString();
+    return msg.startsWith('Exception: ') ? msg.substring(11) : msg;
   }
 
   Future<void> _submit() async {
+    final strings = AppStrings.of(context);
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
     if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Introduce tu correo electrónico y contraseña.'),
-          backgroundColor: Color(0xFF1A1D24),
+        SnackBar(
+          content: Text(strings.loginMissingCredentials),
+          backgroundColor: const Color(0xFF1A1D24),
         ),
       );
       return;
@@ -38,9 +40,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (_isRegisterMode && password.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('La contraseña debe tener al menos 6 caracteres.'),
-          backgroundColor: Color(0xFF1A1D24),
+        SnackBar(
+          content: Text(strings.loginPasswordTooShort),
+          backgroundColor: const Color(0xFF1A1D24),
         ),
       );
       return;
@@ -49,59 +51,49 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
     try {
       if (_isRegisterMode) {
-        final res = await Supabase.instance.client.auth.signUp(
+        await _neonApi.register(
           email: email,
           password: password,
+          languageCode: strings.languageCode,
         );
         if (!mounted) return;
-
-        if (res.session != null) {
-          Navigator.of(context).pushReplacement(
-            PageRouteBuilder(
-              transitionDuration: Duration.zero,
-              reverseTransitionDuration: Duration.zero,
-              pageBuilder: (_, __, ___) => const ColoredBox(
-                color: Color(0xFF0F1115),
-                child: PortadaRemolinoScreen(
-                  nextScreen: MainNavigationScreen(),
-                ),
-              ),
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Cuenta creada. Revisa tu correo para confirmar el registro y luego inicia sesión.',
-              ),
-              backgroundColor: Color(0xFF1A1D24),
-            ),
-          );
-          setState(() => _isRegisterMode = false);
-        }
-      } else {
-        await Supabase.instance.client.auth.signInWithPassword(
-          email: email,
-          password: password,
-        );
-        if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          PageRouteBuilder(
-            transitionDuration: Duration.zero,
-            reverseTransitionDuration: Duration.zero,
-            pageBuilder: (_, __, ___) => const ColoredBox(
-              color: Color(0xFF0F1115),
-              child: PortadaRemolinoScreen(
-                nextScreen: MainNavigationScreen(),
-              ),
-            ),
+        final currentStrings = AppStrings.of(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(currentStrings.loginConfirmationSent),
+            backgroundColor: const Color(0xFF1A1D24),
           ),
         );
+        setState(() => _isRegisterMode = false);
+        return;
       }
+
+      await _neonApi.signIn(
+        email: email,
+        password: password,
+        languageCode: strings.languageCode,
+      );
+      hasActiveSessionNotifier.value = true;
+      if (!mounted) return;
+
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => const ColoredBox(
+            color: Color(0xFF0F1115),
+            child: PortadaRemolinoScreen(
+              nextScreen: MainNavigationScreen(),
+            ),
+          ),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      final prefix =
-          _isRegisterMode ? 'Error al registrarse' : 'Error al iniciar sesión';
+      final currentStrings = AppStrings.of(context);
+      final prefix = _isRegisterMode
+          ? currentStrings.loginRegisterErrorPrefix
+          : currentStrings.loginSignInErrorPrefix;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('$prefix: ${_cleanError(e)}'),
@@ -114,6 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _forgotPassword() async {
+    final strings = AppStrings.of(context);
     final resetEmailController =
         TextEditingController(text: _emailController.text.trim());
 
@@ -125,17 +118,18 @@ class _LoginScreenState extends State<LoginScreen> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
-          title: const Text(
-            'Recuperar contraseña',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          title: Text(
+            strings.forgotPasswordTitle,
+            style: const TextStyle(
+                color: Colors.white, fontWeight: FontWeight.bold),
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Te enviaremos un enlace a tu correo para restablecer la contraseña.',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
+              Text(
+                strings.forgotPasswordDescription,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -143,7 +137,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 keyboardType: TextInputType.emailAddress,
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  labelText: 'Correo electrónico',
+                  labelText: strings.emailLabel,
                   labelStyle: const TextStyle(color: Colors.grey),
                   prefixIcon:
                       const Icon(Icons.email, color: Color(0xFFFC5200)),
@@ -159,9 +153,9 @@ class _LoginScreenState extends State<LoginScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text(
-                'Cancelar',
-                style: TextStyle(color: Colors.grey),
+              child: Text(
+                strings.cancelAction,
+                style: const TextStyle(color: Colors.grey),
               ),
             ),
             ElevatedButton(
@@ -169,10 +163,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 backgroundColor: const Color(0xFFFC5200),
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text(
-                'Enviar enlace',
-                style:
-                    TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              child: Text(
+                strings.sendLinkAction,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -185,11 +179,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    final currentStrings = AppStrings.of(context);
     if (email.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Escribe un correo electrónico válido.'),
-          backgroundColor: Color(0xFF1A1D24),
+        SnackBar(
+          content: Text(currentStrings.invalidEmailMessage),
+          backgroundColor: const Color(0xFF1A1D24),
         ),
       );
       return;
@@ -197,12 +192,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _isLoading = true);
     try {
-      await Supabase.instance.client.auth.resetPasswordForEmail(email);
+      await _neonApi.requestPasswordReset(
+        email: email,
+        languageCode: currentStrings.languageCode,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Correo de recuperación enviado a $email. Revisa tu bandeja o spam.',
+            AppStrings.of(context).resetEmailSent(email),
           ),
           backgroundColor: const Color(0xFF1A1D24),
         ),
@@ -211,7 +209,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo enviar el enlace: ${_cleanError(e)}'),
+          content: Text(AppStrings.of(context).resetEmailError(_cleanError(e))),
           backgroundColor: Colors.red.shade900,
         ),
       );
@@ -229,6 +227,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F1115),
       body: Stack(
@@ -244,7 +244,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           Positioned.fill(
             child: Container(
-              color: Colors.black.withOpacity(0.68),
+              color: Colors.black.withValues(alpha: 0.68),
             ),
           ),
           SafeArea(
@@ -256,14 +256,21 @@ class _LoginScreenState extends State<LoginScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(
-                        Icons.directions_bike,
-                        size: 64,
-                        color: Color(0xFFFC5200),
+                      Center(
+                        child: Image.asset(
+                          'assets/images/logo_sport_and_life.png',
+                          height: 250,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.directions_bike,
+                            size: 64,
+                            color: Color(0xFFFC5200),
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 16),
                       const Text(
-                        'TeamTracker',
+                        'Sport & Life',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 28,
@@ -274,8 +281,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 8),
                       Text(
                         _isRegisterMode
-                            ? 'Crea tu cuenta para empezar'
-                            : 'Inicia sesión para continuar',
+                            ? strings.registerSubtitle
+                            : strings.loginSubtitle,
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70),
                       ),
@@ -287,7 +294,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         keyboardType: TextInputType.emailAddress,
                         style: const TextStyle(color: Colors.white),
                         decoration: InputDecoration(
-                          labelText: 'Correo electrónico',
+                          labelText: strings.emailLabel,
                           labelStyle: const TextStyle(color: Colors.grey),
                           prefixIcon: const Icon(
                             Icons.email,
@@ -306,7 +313,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 const BorderSide(color: Color(0xFFFC5200)),
                           ),
                           filled: true,
-                          fillColor: const Color(0xFF1A1D24).withOpacity(0.88),
+                          fillColor:
+                              const Color(0xFF1A1D24).withValues(alpha: 0.88),
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -317,7 +325,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         obscureText: _obscurePassword,
                         style: const TextStyle(color: Colors.white),
                         decoration: InputDecoration(
-                          labelText: 'Contraseña',
+                          labelText: strings.passwordLabel,
                           labelStyle: const TextStyle(color: Colors.grey),
                           prefixIcon: const Icon(
                             Icons.lock,
@@ -349,7 +357,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 const BorderSide(color: Color(0xFFFC5200)),
                           ),
                           filled: true,
-                          fillColor: const Color(0xFF1A1D24).withOpacity(0.88),
+                          fillColor:
+                              const Color(0xFF1A1D24).withValues(alpha: 0.88),
                         ),
                       ),
 
@@ -358,9 +367,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         alignment: Alignment.centerRight,
                         child: TextButton(
                           onPressed: _isLoading ? null : _forgotPassword,
-                          child: const Text(
-                            'He olvidado la contraseña',
-                            style: TextStyle(
+                          child: Text(
+                            strings.forgotPasswordButton,
+                            style: const TextStyle(
                               color: Color(0xFFFF9E2C),
                               fontSize: 13,
                             ),
@@ -389,7 +398,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               )
                             : Text(
-                                _isRegisterMode ? 'Registrarse' : 'Entrar',
+                                _isRegisterMode
+                                    ? strings.registerAction
+                                    : strings.signInAction,
                                 style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
@@ -405,8 +416,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         children: [
                           Text(
                             _isRegisterMode
-                                ? '¿Ya tienes cuenta?'
-                                : '¿No tienes cuenta?',
+                                ? strings.alreadyHaveAccount
+                                : strings.dontHaveAccount,
                             style: const TextStyle(color: Colors.white70),
                           ),
                           TextButton(
@@ -419,8 +430,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                   },
                             child: Text(
                               _isRegisterMode
-                                  ? 'Iniciar sesión'
-                                  : 'Registrarse',
+                                  ? strings.signInLink
+                                  : strings.registerAction,
                               style: const TextStyle(
                                 color: Color(0xFFFC5200),
                                 fontWeight: FontWeight.bold,

@@ -1,0 +1,31 @@
+﻿name: iOS Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'ios/**'
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'ios/**'
+
+jobs:
+  build-ios-nocodesign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - if: hashFiles('ios/Podfile') != ''
+        run: pod install --repo-update
+        working-directory: ios
+      - run: flutter build ios --no-codesign

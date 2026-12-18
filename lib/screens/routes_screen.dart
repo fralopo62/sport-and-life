@@ -1,8 +1,10 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../main.dart';
+import '../services/neon_api_service.dart';
+import '../widgets/open_route_follow_button.dart';
 import 'activity_detail_screen.dart';
 
 class RoutesScreen extends StatefulWidget {
@@ -13,8 +15,15 @@ class RoutesScreen extends StatefulWidget {
 }
 
 class _RoutesScreenState extends State<RoutesScreen> {
+  final NeonApiService _neonApi = NeonApiService();
+
   String _selectedSport = 'Todos';
-  late Future<List<dynamic>> _routesFuture;
+  final Set<String> _expandedRouteKeys = <String>{};
+  Future<List<dynamic>> _routesFuture = Future.value(<dynamic>[]);
+  String? _lastObservedProfileId;
+  bool _hasObservedSession = false;
+  String? _lastFetchedLanguageCode;
+  bool _hasInitializedDependencies = false;
 
   final List<String> _sportFilters = [
     'Todos',
@@ -27,31 +36,139 @@ class _RoutesScreenState extends State<RoutesScreen> {
     'Remo',
     'Elíptica',
     'Gimnasio',
+    'Esquí',
   ];
 
   @override
   void initState() {
     super.initState();
+    _hasObservedSession = hasActiveSessionNotifier.value;
+    _lastObservedProfileId = NeonApiService.currentProfileId;
+    hasActiveSessionNotifier.addListener(_onSessionOrProfileChanged);
+    activitiesRefreshNotifier.addListener(_onActivitiesRefresh);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final currentLang = AppStrings.of(context).languageCode;
+    if (!_hasInitializedDependencies) {
+      _hasInitializedDependencies = true;
+      _lastFetchedLanguageCode = currentLang;
+      _fetchRoutes(languageCode: currentLang);
+    } else if (_lastFetchedLanguageCode != currentLang) {
+      _lastFetchedLanguageCode = currentLang;
+      _fetchRoutes(languageCode: currentLang);
+    }
+  }
+
+  @override
+  void dispose() {
+    hasActiveSessionNotifier.removeListener(_onSessionOrProfileChanged);
+    activitiesRefreshNotifier.removeListener(_onActivitiesRefresh);
+    super.dispose();
+  }
+
+  void _onSessionOrProfileChanged() {
+    if (!mounted) return;
+    final currentSession = hasActiveSessionNotifier.value;
+    final currentId = NeonApiService.currentProfileId;
+    if (currentSession != _hasObservedSession ||
+        currentId != _lastObservedProfileId) {
+      _hasObservedSession = currentSession;
+      _lastObservedProfileId = currentId;
+      _expandedRouteKeys.clear();
+      _fetchRoutes();
+    }
+  }
+
+  void _onActivitiesRefresh() {
+    if (!mounted) return;
     _fetchRoutes();
   }
 
-  void _fetchRoutes() {
-    final supabase = Supabase.instance.client;
-    final currentUser = supabase.auth.currentUser;
-
-    if (currentUser != null) {
+  void _fetchRoutes({String? languageCode}) {
+    final activeId = NeonApiService.currentProfileId;
+    if (!NeonApiService.isConfigured ||
+        activeId == null ||
+        activeId.trim().isEmpty) {
       setState(() {
-        _routesFuture = supabase
-            .from('activities')
-            .select('*')
-            .eq('user_id', currentUser.id)
-            .order('start_time', ascending: false);
+        _routesFuture = Future.value(<dynamic>[]);
       });
-    } else {
-      setState(() {
-        _routesFuture = Future.value([]);
-      });
+      return;
     }
+
+    final resolvedLang = languageCode ??
+        (_hasInitializedDependencies
+            ? AppStrings.of(context).languageCode
+            : (appLocaleNotifier.value?.languageCode ?? 'es'));
+
+    setState(() {
+      _routesFuture = _loadPersonalRoutes(
+        activeId.trim(),
+        languageCode: resolvedLang,
+      );
+    });
+  }
+
+  Future<List<dynamic>> _loadPersonalRoutes(
+    String profileId, {
+    required String languageCode,
+  }) async {
+    final rawList = await _neonApi.fetchActivities(
+      profileId: profileId,
+      languageCode: languageCode,
+    );
+
+    return rawList.where((item) {
+      if (item is! Map) return false;
+      final map = Map<String, dynamic>.from(item);
+      return _belongsToProfile(map, profileId);
+    }).toList();
+  }
+
+  bool _belongsToProfile(Map<String, dynamic> route, String profileId) {
+    final target = profileId.trim().toLowerCase();
+    if (target.isEmpty) return false;
+
+    final matchedTarget = NeonApiService.matchFamilyProfile(id: profileId);
+
+    final rawOwnerId = (route['profile_id'] ??
+            route['user_id'] ??
+            route['userId'] ??
+            route['athlete_id'] ??
+            route['athleteId'] ??
+            route['owner_id'])
+        ?.toString()
+        .trim();
+
+    if (rawOwnerId != null && rawOwnerId.isNotEmpty) {
+      if (rawOwnerId.toLowerCase() == target) return true;
+      final matchedOwner = NeonApiService.matchFamilyProfile(
+        id: rawOwnerId,
+        email: rawOwnerId.contains('@') ? rawOwnerId : null,
+        displayName: route['athlete_name']?.toString(),
+      );
+      if (matchedTarget != null &&
+          matchedOwner != null &&
+          matchedTarget.id == matchedOwner.id) {
+        return true;
+      }
+      return false;
+    }
+
+    final rawAthlete = route['athlete_name']?.toString().trim() ?? '';
+    if (rawAthlete.isNotEmpty && matchedTarget != null) {
+      final matchedAthlete = NeonApiService.matchFamilyProfile(
+        email: rawAthlete.contains('@') ? rawAthlete : null,
+        displayName: rawAthlete,
+      );
+      if (matchedAthlete != null) {
+        return matchedAthlete.id == matchedTarget.id;
+      }
+    }
+
+    return false;
   }
 
   String _normalizeText(String input) {
@@ -139,24 +256,111 @@ class _RoutesScreenState extends State<RoutesScreen> {
     return points;
   }
 
-  String _cleanTitle(String rawTitle, String fallbackTitle) {
+  String _routeKeyOf(Map<String, dynamic> route, int fallbackIndex) {
+    final dynamic id = route['id'] ?? route['activity_id'] ?? route['uuid'];
+    if (id != null && id.toString().trim().isNotEmpty) {
+      return id.toString().trim();
+    }
+    final String title = (route['title'] ?? '').toString();
+    final String sport = (route['sport'] ?? '').toString();
+    final String dist = (route['distance_km'] ?? '').toString();
+    return '$title|$sport|$dist|$fallbackIndex';
+  }
+
+  void _toggleExpanded(String key) {
+    setState(() {
+      if (_expandedRouteKeys.contains(key)) {
+        _expandedRouteKeys.remove(key);
+      } else {
+        _expandedRouteKeys.add(key);
+      }
+    });
+  }
+
+  Future<void> _openActivityDetail(
+    Map<String, dynamic> route,
+    List<gmaps.LatLng> routePoints,
+  ) async {
+    final bool? refreshNeeded = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ActivityDetailScreen(
+          activity: route,
+          routePoints: routePoints,
+        ),
+      ),
+    );
+    if (refreshNeeded == true) {
+      activitiesRefreshNotifier.value++;
+      _fetchRoutes();
+    }
+  }
+
+  String _cleanTitle(String rawTitle, String fallbackTitle, {bool isGerman = false}) {
     final cleaned = rawTitle.contains('[') && rawTitle.contains(']')
         ? rawTitle.substring(0, rawTitle.indexOf('[')).trim()
         : rawTitle.trim();
-    return cleaned.isEmpty ? fallbackTitle : cleaned;
+    if (cleaned.isEmpty) return fallbackTitle;
+    if (!isGerman) return cleaned;
+
+    final lower = cleaned.toLowerCase();
+    if (lower.startsWith('caminata por la mañana') || lower.startsWith('caminar por la mañana')) {
+      return cleaned.replaceFirst(RegExp(r'^(caminata|caminar)\s+por\s+la\s+mañana', caseSensitive: false), 'Spaziergang am Morgen');
+    }
+    if (lower.startsWith('caminata al mediodía') || lower.startsWith('caminar al mediodía')) {
+      return cleaned.replaceFirst(RegExp(r'^(caminata|caminar)\s+al\s+mediodía', caseSensitive: false), 'Spaziergang zur Mittagszeit');
+    }
+    if (lower.startsWith('caminata por la tarde') || lower.startsWith('caminar por la tarde')) {
+      return cleaned.replaceFirst(RegExp(r'^(caminata|caminar)\s+por\s+la\s+tarde', caseSensitive: false), 'Spaziergang am Nachmittag');
+    }
+    if (lower.startsWith('caminata por la noche') || lower.startsWith('caminar por la noche')) {
+      return cleaned.replaceFirst(RegExp(r'^(caminata|caminar)\s+por\s+la\s+noche', caseSensitive: false), 'Spaziergang am Abend');
+    }
+    if (lower.startsWith('caminata') || lower.startsWith('caminar')) {
+      return cleaned.replaceFirst(RegExp(r'^(caminata|caminar)', caseSensitive: false), 'Spaziergang');
+    }
+    if (lower.startsWith('ruta de ')) {
+      return cleaned.replaceFirst(RegExp(r'^ruta\s+de\s+', caseSensitive: false), 'Strecke: ');
+    }
+    return cleaned;
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    final activeProfile = NeonApiService.activeProfile;
+    final activeId = NeonApiService.currentProfileId;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F1115),
       appBar: AppBar(
-        title: Text(
-          strings.routesAndMapsTitle,
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              strings.routesAndMapsTitle,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            if (activeProfile != null &&
+                activeProfile.displayName.trim().isNotEmpty)
+              Text(
+                activeProfile.displayName.trim(),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.white70,
+                  fontWeight: FontWeight.normal,
+                ),
+              ),
+          ],
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: OpenRouteFollowButton(label: AppStrings.of(context).isGerman ? 'Track folgen' : 'Seguir track'),
+            ),
+          ),
+        ],
         backgroundColor: const Color(0xFF1A1D24),
         elevation: 0,
       ),
@@ -205,192 +409,356 @@ class _RoutesScreenState extends State<RoutesScreen> {
             ),
           ),
           Expanded(
-            child: FutureBuilder<List<dynamic>>(
-              future: _routesFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: Color(0xFFFC5200)),
-                  );
-                }
-                if (snapshot.hasError) {
-                  return Center(
+            child: (activeId == null || activeId.trim().isEmpty)
+                ? Center(
                     child: Text(
-                      strings.routesLoadError(snapshot.error!),
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  );
-                }
-
-                final allRoutes = snapshot.data ?? [];
-
-                final filteredRoutes = allRoutes.where((route) {
-                  final String sport =
-                      (route['sport'] ?? 'Ciclismo').toString();
-                  return _matchesSportFilter(sport, _selectedSport);
-                }).toList();
-
-                if (filteredRoutes.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.map_outlined,
-                          size: 60,
-                          color: Colors.grey,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          strings.noRoutesForSport(
-                            _filterDisplayLabel(_selectedSport, strings),
-                          ),
-                          style: const TextStyle(color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: filteredRoutes.length,
-                  itemBuilder: (context, index) {
-                    final route = filteredRoutes[index] as Map<String, dynamic>;
-                    final String title = _cleanTitle(
-                      (route['title'] ?? '').toString(),
-                      strings.noTitleRoute,
-                    );
-                    final double distance =
-                        (route['distance_km'] ?? 0).toDouble();
-                    final double ascent = (route['ascent_m'] ?? 0).toDouble();
-                    final String sportKey =
-                        (route['sport'] ?? 'Ciclismo').toString();
-
-                    final String? encodedPolyline = route['route_polyline'];
-                    List<gmaps.LatLng> routePoints = [];
-                    if (encodedPolyline != null && encodedPolyline.isNotEmpty) {
-                      routePoints = _decodePolyline(encodedPolyline);
-                    }
-
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A1D24),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.white.withOpacity(0.08),
-                        ),
+                      strings.noRoutesForSport(
+                        _filterDisplayLabel(_selectedSport, strings),
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () async {
-                          final bool? refreshNeeded =
-                              await Navigator.push<bool>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => ActivityDetailScreen(
-                                activity: route,
-                                routePoints: routePoints,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                  )
+                : FutureBuilder<List<dynamic>>(
+                    future: _routesFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            color: Color(0xFFFC5200),
+                          ),
+                        );
+                      }
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            strings.routesLoadError(snapshot.error!),
+                            style: const TextStyle(color: Colors.red),
+                          ),
+                        );
+                      }
+
+                      final personalRoutes = (snapshot.data ?? [])
+                          .whereType()
+                          .toList();
+
+                      final filteredRoutes = personalRoutes.where((route) {
+                        final String sport =
+                            (route['sport'] ?? 'Ciclismo').toString();
+                        return _matchesSportFilter(sport, _selectedSport);
+                      }).toList();
+
+                      if (filteredRoutes.isEmpty) {
+                        return Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.map_outlined,
+                                size: 60,
+                                color: Colors.grey,
                               ),
-                            ),
-                          );
-                          if (refreshNeeded == true) {
-                            _fetchRoutes();
-                          }
+                              const SizedBox(height: 12),
+                              Text(
+                                strings.noRoutesForSport(
+                                  _filterDisplayLabel(_selectedSport, strings),
+                                ),
+                                style: const TextStyle(color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      final Map<String, List<Map<String, dynamic>>>
+                          groupedBySport =
+                              <String, List<Map<String, dynamic>>>{};
+                      for (final route in filteredRoutes) {
+                        final String rawSport =
+                            (route['sport'] ?? 'Ciclismo').toString().trim();
+                        final String groupKey =
+                            rawSport.isEmpty ? 'Ciclismo' : rawSport;
+                        groupedBySport
+                            .putIfAbsent(groupKey, () => [])
+                            .add(route);
+                      }
+
+                      final List<String> sportSections =
+                          groupedBySport.keys.toList();
+                      int globalRouteCounter = 0;
+
+                      return RefreshIndicator(
+                        color: const Color(0xFFFC5200),
+                        onRefresh: () async {
+                          _fetchRoutes();
+                          await _routesFuture;
                         },
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.route,
-                                          color: Color(0xFFFC5200),
-                                          size: 20,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          itemCount: sportSections.length,
+                          itemBuilder: (context, sectionIndex) {
+                            final String sectionSport =
+                                sportSections[sectionIndex];
+                            final  sectionRoutes =
+                                groupedBySport[sectionSport]!;
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    top: sectionIndex == 0 ? 2 : 10,
+                                    bottom: 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 4,
+                                        height: 18,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFC5200),
+                                          borderRadius:
+                                              BorderRadius.circular(2),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 16,
-                                            ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        strings.sportLabel(sectionSport),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF252A34),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          '${sectionRoutes.length}',
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                ...sectionRoutes.map((route) {
+                                  final int currentIndex = globalRouteCounter++;
+                                  final String routeKey =
+                                      _routeKeyOf(route, currentIndex);
+                                  final bool isExpanded =
+                                      _expandedRouteKeys.contains(routeKey);
+
+                                  final String title = _cleanTitle(
+                                    (route['title'] ?? '').toString(),
+                                    strings.noTitleRoute,
+                                    isGerman: strings.isGerman,
+                                  );
+                                  final double distance =
+                                      (route['distance_km'] ?? 0).toDouble();
+                                  final double ascent =
+                                      (route['ascent_m'] ?? 0).toDouble();
+                                  final String sportKey =
+                                      (route['sport'] ?? 'Ciclismo').toString();
+
+                                  final String? encodedPolyline =
+                                      route['route_polyline'];
+                                  List<gmaps.LatLng> routePoints = <gmaps.LatLng>[];
+                                  if (encodedPolyline != null &&
+                                      encodedPolyline.isNotEmpty) {
+                                    routePoints =
+                                        _decodePolyline(encodedPolyline);
+                                  }
+
+                                  return Container(
+                                    key: ValueKey(routeKey),
+                                    margin: const EdgeInsets.only(bottom: 14),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1A1D24),
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: isExpanded
+                                            ? const Color(0xFFFC5200)
+                                                .withOpacity(0.55)
+                                            : Colors.white.withOpacity(0.08),
+                                      ),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              12, 12, 12, 10),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: InkWell(
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  onTap: () =>
+                                                      _toggleExpanded(routeKey),
+                                                  child: Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      vertical: 2,
+                                                    ),
+                                                    child: Row(
+                                                      children: [
+                                                        const Icon(
+                                                          Icons.route,
+                                                          color:
+                                                              Color(0xFFFC5200),
+                                                          size: 20,
+                                                        ),
+                                                        const SizedBox(width: 8),
+                                                        Expanded(
+                                                          child: Text(
+                                                            title,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style:
+                                                                const TextStyle(
+                                                              color:
+                                                                  Colors.white,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold,
+                                                              fontSize: 16,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 4,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFFC5200)
+                                                      .withOpacity(0.2),
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                                child: Text(
+                                                  strings.sportLabel(sportKey),
+                                                  style: const TextStyle(
+                                                    color: Color(0xFFFC5200),
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        isExpanded
+                                            ? _ExpandedRouteMapCard(
+                                                routePoints: routePoints,
+                                                onCollapse: () =>
+                                                    _toggleExpanded(routeKey),
+                                              )
+                                            : _RouteThumbnailCard(
+                                                routePoints: routePoints,
+                                                onTap: () =>
+                                                    _toggleExpanded(routeKey),
+                                              ),
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              12, 10, 12, 12),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  strings.routeDistanceLabel(
+                                                    distance.toStringAsFixed(1),
+                                                  ),
+                                                  style: const TextStyle(
+                                                    color: Colors.grey,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: Text(
+                                                  strings.routeAscentLabel(
+                                                    ascent.toStringAsFixed(0),
+                                                  ),
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                    color: Colors.grey,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                              TextButton.icon(
+                                                onPressed: () =>
+                                                    _openActivityDetail(
+                                                  route,
+                                                  routePoints,
+                                                ),
+                                                style: TextButton.styleFrom(
+                                                  foregroundColor:
+                                                      const Color(0xFFFC5200),
+                                                  backgroundColor:
+                                                      const Color(0xFFFC5200)
+                                                          .withOpacity(0.12),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 6,
+                                                  ),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.arrow_forward_ios,
+                                                  size: 12,
+                                                ),
+                                                label: Text(
+                                                  (AppStrings.of(context).isGerman ? 'Details' : 'Detalle'),
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFC5200)
-                                          .withOpacity(0.2),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      strings.sportLabel(sportKey),
-                                      style: const TextStyle(
-                                        color: Color(0xFFFC5200),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _RouteThumbnailCard(routePoints: routePoints),
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceAround,
-                                children: [
-                                  Text(
-                                    strings.routeDistanceLabel(
-                                      distance.toStringAsFixed(1),
-                                    ),
-                                    style: const TextStyle(
-                                      color: Colors.grey,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  Text(
-                                    strings.routeAscentLabel(
-                                      ascent.toStringAsFixed(0),
-                                    ),
-                                    style: const TextStyle(
-                                      color: Colors.grey,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                                  );
+                                }),
+                              ],
+                            );
+                          },
                         ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -398,12 +766,13 @@ class _RoutesScreenState extends State<RoutesScreen> {
   }
 }
 
-/// Miniatura ligera de la ruta sin cargar GoogleMap en la lista
 class _RouteThumbnailCard extends StatelessWidget {
   final List<gmaps.LatLng> routePoints;
+  final VoidCallback onTap;
 
   const _RouteThumbnailCard({
     required this.routePoints,
+    required this.onTap,
   });
 
   @override
@@ -420,44 +789,238 @@ class _RouteThumbnailCard extends StatelessWidget {
         border: Border.all(color: Colors.white.withOpacity(0.08)),
       ),
       clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _RouteThumbnailPainter(
+                    points: routePoints,
+                    emptyLabel: strings.noGpsTrack,
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 10,
+                bottom: 10,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.open_in_full,
+                        size: 13,
+                        color: Color(0xFFFC5200),
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        (AppStrings.of(context).isGerman ? 'Karte anzeigen' : 'Ver mapa'),
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpandedRouteMapCard extends StatefulWidget {
+  final List<gmaps.LatLng> routePoints;
+  final VoidCallback onCollapse;
+
+  const _ExpandedRouteMapCard({
+    required this.routePoints,
+    required this.onCollapse,
+  });
+
+  @override
+  State<_ExpandedRouteMapCard> createState() => _ExpandedRouteMapCardState();
+}
+
+class _ExpandedRouteMapCardState extends State<_ExpandedRouteMapCard> {
+  gmaps.GoogleMapController? _mapController;
+
+  gmaps.LatLngBounds _computeBounds(List<gmaps.LatLng> pts) {
+    double minLat = pts.first.latitude;
+    double maxLat = pts.first.latitude;
+    double minLng = pts.first.longitude;
+    double maxLng = pts.first.longitude;
+
+    for (final p in pts) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLng) minLng = p.longitude;
+      if (p.longitude > maxLng) maxLng = p.longitude;
+    }
+
+    if ((maxLat - minLat).abs() < 0.0005) {
+      minLat -= 0.0005;
+      maxLat += 0.0005;
+    }
+    if ((maxLng - minLng).abs() < 0.0005) {
+      minLng -= 0.0005;
+      maxLng += 0.0005;
+    }
+
+    return gmaps.LatLngBounds(
+      southwest: gmaps.LatLng(minLat, minLng),
+      northeast: gmaps.LatLng(maxLat, maxLng),
+    );
+  }
+
+  void _fitRouteCamera() {
+    if (_mapController == null || widget.routePoints.isEmpty) return;
+    if (widget.routePoints.length == 1) {
+      _mapController!.animateCamera(
+        gmaps.CameraUpdate.newLatLngZoom(widget.routePoints.first, 16.0),
+      );
+      return;
+    }
+    final bounds = _computeBounds(widget.routePoints);
+    try {
+      _mapController!.animateCamera(
+        gmaps.CameraUpdate.newLatLngBounds(bounds, 36.0),
+      );
+    } catch (_) {
+      Future.delayed(const Duration(milliseconds: 200), () {
+        if (!mounted || _mapController == null) return;
+        try {
+          _mapController!.animateCamera(
+            gmaps.CameraUpdate.newLatLngBounds(bounds, 36.0),
+          );
+        } catch (_) {}
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _mapController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final hasTrack = widget.routePoints.isNotEmpty;
+    final initialTarget = hasTrack
+        ? widget.routePoints.first
+        : const gmaps.LatLng(37.3891, -5.9845);
+
+    return Container(
+      height: 250,
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF12151B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFC5200).withOpacity(0.45)),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _RouteThumbnailPainter(
-                points: routePoints,
-                emptyLabel: strings.noGpsTrack,
+          if (hasTrack)
+            gmaps.GoogleMap(
+              initialCameraPosition: gmaps.CameraPosition(
+                target: initialTarget,
+                zoom: 15.0,
               ),
-            ),
-          ),
-          Positioned(
-            right: 10,
-            bottom: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.65),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.open_in_full,
-                    size: 13,
-                    color: Color(0xFFFC5200),
+              onMapCreated: (controller) {
+                _mapController = controller;
+                _fitRouteCamera();
+              },
+              mapType: gmaps.MapType.satellite,
+              myLocationEnabled: false,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: true,
+              scrollGesturesEnabled: true,
+              zoomGesturesEnabled: true,
+              tiltGesturesEnabled: true,
+              rotateGesturesEnabled: true,
+              polylines: {
+                gmaps.Polyline(
+                  polylineId: const gmaps.PolylineId('expanded_route'),
+                  points: widget.routePoints,
+                  color: const Color(0xFFFC5200),
+                  width: 4,
+                ),
+              },
+              markers: {
+                gmaps.Marker(
+                  markerId: const gmaps.MarkerId('start_point'),
+                  position: widget.routePoints.first,
+                  icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+                    gmaps.BitmapDescriptor.hueGreen,
                   ),
-                  const SizedBox(width: 5),
-                  Text(
-                    strings.viewMap,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                ),
+                if (widget.routePoints.length > 1)
+                  gmaps.Marker(
+                    markerId: const gmaps.MarkerId('end_point'),
+                    position: widget.routePoints.last,
+                    icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+                      gmaps.BitmapDescriptor.hueOrange,
                     ),
                   ),
-                ],
+              },
+            )
+          else
+            Center(
+              child: Text(
+                strings.noGpsTrack,
+                style: const TextStyle(color: Colors.white38, fontSize: 13),
+              ),
+            ),
+          Positioned(
+            right: 10,
+            top: 10,
+            child: Material(
+              color: Colors.black.withOpacity(0.72),
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: widget.onCollapse,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(
+                        Icons.close_fullscreen,
+                        size: 14,
+                        color: Color(0xFFFC5200),
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Miniatura',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -597,3 +1160,8 @@ class _RouteThumbnailPainter extends CustomPainter {
     return oldDelegate.points != points || oldDelegate.emptyLabel != emptyLabel;
   }
 }
+
+
+
+
+

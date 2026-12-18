@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
@@ -8,7 +9,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
-        android:label="Team Tracker"
+        android:label="Sport &amp; Life"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
@@ -35,19 +36,19 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
-            <!-- Abrir actividad desde enlace propio (teamtracker://activity?id=...) -->
+            <!-- Abrir actividad desde enlace propio (sportandlife://activity?id=...) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data
-                    android:scheme="teamtracker"
+                    android:scheme="sportandlife"
                     android:host="activity" />
             </intent-filter>
 
             <!-- Abrir actividad desde enlace https en GitHub Pages -->
-            <intent-filter>
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -55,7 +56,7 @@
                 <data
                     android:scheme="https"
                     android:host="fralopo62.github.io"
-                    android:pathPrefix="/team-tracker/activity" />
+                    android:pathPrefix="/sport-and-life/activity" />
             </intent-filter>
 
             <!-- Abrir archivos (.fit / .gpx / genéricos) desde gestor de archivos o apps -->
@@ -64,8 +65,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data
-                    android:scheme="content" />
+                <data android:scheme="content" />
                 <data android:scheme="file" />
 
                 <data android:mimeType="*/*" />
@@ -74,7 +74,7 @@
                 <data android:mimeType="text/xml" />
             </intent-filter>
 
-            <!-- Compartir archivos hacia team_tracker -->
+            <!-- Compartir archivos hacia Sport & Life -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -85,14 +85,14 @@
                 <data android:mimeType="text/xml" />
             </intent-filter>
 
-            <!-- Deep link de autenticación de Supabase (teamtracker://auth-callback) -->
+            <!-- Deep link de autenticación (sportandlife://auth-callback) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android:category.BROWSABLE" />
+                <category android:name="android.intent.category.BROWSABLE" />
 
                 <data
-                    android:scheme="teamtracker"
+                    android:scheme="sportandlife"
                     android:host="auth-callback" />
             </intent-filter>
         </activity>
@@ -112,6 +112,7 @@
 
     <queries>
         <package android:name="com.onecoder.coosporide" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

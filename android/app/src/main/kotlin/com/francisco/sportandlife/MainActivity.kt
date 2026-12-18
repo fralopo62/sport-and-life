@@ -1,4 +1,5 @@
-package com.example.team_tracker
+
+package com.francisco.sportandlife
 
 import android.content.Intent
 import android.net.Uri
@@ -11,11 +12,12 @@ import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
-    private val CHANNEL = "com.example.team_tracker/shared_file"
-    private val LAUNCHER_CHANNEL = "com.teamtracker/app_launcher"
-    private val DEEP_LINK_CHANNEL = "com.teamtracker/deep_links"
+    private val sharedFileChannelName = "com.francisco.sportandlife/shared_file"
+    private val launcherChannelName = "com.francisco.sportandlife/app_launcher"
+    private val sportAndLifeLauncherChannelName = "com.sportandlife/app_launcher"
+    private val deepLinkChannelName = "com.sportandlife/deep_links"
 
-    private var methodChannel: MethodChannel? = null
+    private var sharedFileChannel: MethodChannel? = null
     private var deepLinkChannel: MethodChannel? = null
 
     private var pendingSharedFilePath: String? = null
@@ -24,8 +26,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
-        methodChannel?.setMethodCallHandler { call, result ->
+        val sharedFileHandler = MethodChannel.MethodCallHandler { call, result ->
             when (call.method) {
                 "getInitialSharedFile" -> {
                     val path = pendingSharedFilePath ?: extractSharedFilePathFromIntent(intent)
@@ -36,8 +37,10 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_CHANNEL)
-        deepLinkChannel?.setMethodCallHandler { call, result ->
+        sharedFileChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, sharedFileChannelName)
+        sharedFileChannel?.setMethodCallHandler(sharedFileHandler)
+
+        val deepLinkHandler = MethodChannel.MethodCallHandler { call, result ->
             when (call.method) {
                 "getInitialDeepLink" -> {
                     val link = pendingDeepLinkUri ?: extractActivityDeepLink(intent)
@@ -48,30 +51,37 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LAUNCHER_CHANNEL)
-            .setMethodCallHandler { call, result ->
-                if (call.method == "openApp") {
-                    val packageName = call.argument<String>("packageName")
-                    if (packageName.isNullOrBlank()) {
-                        result.success(false)
-                        return@setMethodCallHandler
-                    }
-                    try {
-                        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-                        if (launchIntent != null) {
-                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(launchIntent)
-                            result.success(true)
-                        } else {
-                            result.success(false)
-                        }
-                    } catch (_: Exception) {
-                        result.success(false)
-                    }
-                } else {
-                    result.notImplemented()
+        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deepLinkChannelName)
+        deepLinkChannel?.setMethodCallHandler(deepLinkHandler)
+
+        val launcherHandler = MethodChannel.MethodCallHandler { call, result ->
+            if (call.method == "openApp") {
+                val packageName = call.argument<String>("packageName")
+                if (packageName.isNullOrBlank()) {
+                    result.success(false)
+                    return@MethodCallHandler
                 }
+                try {
+                    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(launchIntent)
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            } else {
+                result.notImplemented()
             }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, launcherChannelName)
+            .setMethodCallHandler(launcherHandler)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, sportAndLifeLauncherChannelName)
+            .setMethodCallHandler(launcherHandler)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,8 +108,8 @@ class MainActivity : FlutterActivity() {
 
         val path = extractSharedFilePathFromIntent(intent)
         if (path != null) {
-            if (methodChannel != null) {
-                methodChannel?.invokeMethod("onSharedFileReceived", path)
+            if (sharedFileChannel != null) {
+                sharedFileChannel?.invokeMethod("onSharedFileReceived", path)
             } else {
                 pendingSharedFilePath = path
             }
@@ -112,12 +122,12 @@ class MainActivity : FlutterActivity() {
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()
 
-        val isCustomScheme = scheme == "teamtracker" && host == "activity"
+        val isSportAndLifeScheme = scheme == "sportandlife" && host == "activity"
         val isHttpsLink = (scheme == "https" || scheme == "http") &&
             host == "fralopo62.github.io" &&
-            (uri.path?.startsWith("/team-tracker/activity") == true)
+            uri.path?.startsWith("/sport-and-life/activity") == true
 
-        if (isCustomScheme || isHttpsLink) {
+        if (isSportAndLifeScheme || isHttpsLink) {
             return uri.toString()
         }
         return null

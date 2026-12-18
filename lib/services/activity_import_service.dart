@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart' as xml;
+import 'neon_api_service.dart';
 
 class TrackPoint {
   final double lat;
@@ -58,6 +60,50 @@ class ParsedActivity {
     required this.location,
     required this.points,
   });
+
+  Map<String, dynamic> toNeonPayload({String? profileId}) {
+    final activeProfile = NeonApiService.activeProfile;
+    final activeId = (profileId != null && profileId.trim().isNotEmpty)
+        ? profileId.trim()
+        : (activeProfile?.id.trim() ?? '');
+
+    final matched = NeonApiService.matchFamilyProfile(
+      id: activeId,
+      email: activeProfile?.email,
+      displayName: activeProfile?.displayName,
+    );
+
+    final rawDisplayName = activeProfile?.displayName.trim() ?? '';
+    final athleteName = (rawDisplayName.isNotEmpty &&
+            rawDisplayName.toLowerCase() != 'deportista')
+        ? rawDisplayName
+        : (matched?.displayName ?? '');
+
+    final double? startLat = points.isNotEmpty ? points.first.lat : null;
+    final double? startLng = points.isNotEmpty ? points.first.lng : null;
+
+    return {
+      if (activeId.isNotEmpty) 'user_id': activeId,
+      if (activeId.isNotEmpty) 'profile_id': activeId,
+      if (athleteName.isNotEmpty) 'athlete_name': athleteName,
+      'title': title,
+      'sport': sport,
+      'start_time': startTime.toUtc().toIso8601String(),
+      'moving_seconds': movingSeconds,
+      'total_seconds': totalSeconds,
+      'distance_km': distanceKm,
+      'ascent_m': ascentM,
+      'max_altitude_m': maxAltitudeM,
+      'avg_speed_kmh': avgSpeedKmh,
+      'max_speed_kmh': maxSpeedKmh,
+      'max_grade_percentage': maxGradePercentage,
+      'route_polyline': encodedPolyline,
+      'file_hash': fileHash,
+      if (startLat != null) 'start_lat': startLat,
+      if (startLng != null) 'start_lng': startLng,
+      if (location.trim().isNotEmpty) 'location': location.trim(),
+    };
+  }
 }
 
 class _FitFieldDef {
@@ -98,8 +144,6 @@ class _FitSessionSummary {
 }
 
 class ActivityImportService {
-  final SupabaseClient _supabase = Supabase.instance.client;
-
   // Epoch oficial del protocolo FIT: 1989-12-31T00:00:00Z
   static final DateTime _fitEpochUtc = DateTime.utc(1989, 12, 31, 0, 0, 0);
 
@@ -109,10 +153,94 @@ class ActivityImportService {
   static const int _invalidUint32 = 0xFFFFFFFF;
   static const int _invalidSint32 = 0x7FFFFFFF;
 
-  Future<ParsedActivity?> parseFile(String filePath) async {
+  final NeonApiService _neonApi = NeonApiService();
+
+  bool _isGermanLocale(String? languageCode) {
+    if (languageCode != null && languageCode.trim().isNotEmpty) {
+      return languageCode.trim().toLowerCase().startsWith('de');
+    }
+    return ui.PlatformDispatcher.instance.locale.languageCode
+        .toLowerCase()
+        .startsWith('de');
+  }
+
+  String _defaultLocation({String? languageCode}) {
+    return '';
+  }
+
+  Future<String> _resolveStartLocation({
+    required double? lat,
+    required double? lng,
+    String? languageCode,
+  }) async {
+    if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+      return _defaultLocation(languageCode: languageCode);
+    }
+    final isDe = _isGermanLocale(languageCode);
+    try {
+      final uri = Uri.parse(
+        'https://nominatim.openstreetmap.org/reverse'
+        '?format=jsonv2&lat=$lat&lon=$lng&zoom=14&addressdetails=1',
+      );
+      final response = await http.get(
+        uri,
+        headers: {
+          'User-Agent': 'SportAndLifeApp/1.0',
+          'Accept-Language': isDe ? 'de,es' : 'es,en',
+        },
+      ).timeout(const Duration(seconds: 5));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic> && decoded['address'] is Map) {
+          final addr = Map<String, dynamic>.from(decoded['address'] as Map);
+          final localArea = (addr['park'] ??
+                  addr['suburb'] ??
+                  addr['neighbourhood'] ??
+                  addr['quarter'] ??
+                  addr['village'] ??
+                  addr['town'] ??
+                  addr['city'] ??
+                  addr['municipality'] ??
+                  '')
+              .toString()
+              .trim();
+          final cityOrProvince = (addr['city'] ??
+                  addr['town'] ??
+                  addr['municipality'] ??
+                  addr['province'] ??
+                  addr['state'] ??
+                  '')
+              .toString()
+              .trim();
+
+          if (localArea.isNotEmpty &&
+              cityOrProvince.isNotEmpty &&
+              localArea.toLowerCase() != cityOrProvince.toLowerCase()) {
+            return '$localArea, $cityOrProvince';
+          }
+          if (localArea.isNotEmpty) return localArea;
+          if (cityOrProvince.isNotEmpty) return cityOrProvince;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error resolviendo ubicación en importación: $e');
+    }
+    return _defaultLocation(languageCode: languageCode);
+  }
+
+  Future<ParsedActivity?> parseFile(
+    String filePath, {
+    String? languageCode,
+  }) async {
+    final isDe = _isGermanLocale(languageCode);
     final file = File(filePath);
     if (!await file.exists()) {
-      debugPrint('El archivo no existe en: $filePath');
+      debugPrint(
+        isDe
+            ? 'Datei existiert nicht unter: $filePath'
+            : 'El archivo no existe en: $filePath',
+      );
       return null;
     }
 
@@ -121,11 +249,25 @@ class ActivityImportService {
 
     final lowerPath = filePath.toLowerCase();
     if (lowerPath.endsWith('.gpx')) {
-      return _parseGpx(utf8.decode(bytes), file, fileHash);
+      return _parseGpx(
+        utf8.decode(bytes, allowMalformed: true),
+        file,
+        fileHash,
+        languageCode: languageCode,
+      );
     } else if (lowerPath.endsWith('.fit')) {
-      return _parseFit(bytes, file, fileHash);
+      return _parseFit(
+        bytes,
+        file,
+        fileHash,
+        languageCode: languageCode,
+      );
     } else {
-      debugPrint('Formato de archivo no soportado: $filePath');
+      debugPrint(
+        isDe
+            ? 'Nicht unterstütztes Dateiformat: $filePath'
+            : 'Formato de archivo no soportado: $filePath',
+      );
       return null;
     }
   }
@@ -143,8 +285,9 @@ class ActivityImportService {
   Future<ParsedActivity?> _parseGpx(
     String content,
     File file,
-    String fileHash,
-  ) async {
+    String fileHash, {
+    String? languageCode,
+  }) async {
     final document = xml.XmlDocument.parse(content);
 
     final trackPoints = <TrackPoint>[];
@@ -166,7 +309,7 @@ class ActivityImportService {
       DateTime? time;
       final timeEl = trkpt.findElements('time').firstOrNull;
       if (timeEl != null) {
-        time = DateTime.tryParse(timeEl.innerText.trim());
+        time = DateTime.tryParse(timeEl.innerText.trim())?.toLocal();
       }
 
       trackPoints.add(
@@ -183,10 +326,17 @@ class ActivityImportService {
         ? nameEl.innerText.trim()
         : defaultTitle;
 
+    final resolvedLoc = await _resolveStartLocation(
+      lat: trackPoints.first.lat,
+      lng: trackPoints.first.lng,
+      languageCode: languageCode,
+    );
+
     return _buildParsedActivity(
       title: title,
       sport: 'Ciclismo',
       fileHash: fileHash,
+      location: resolvedLoc,
       points: trackPoints,
     );
   }
@@ -194,21 +344,32 @@ class ActivityImportService {
   Future<ParsedActivity?> _parseFit(
     Uint8List bytes,
     File file,
-    String fileHash,
-  ) async {
+    String fileHash, {
+    String? languageCode,
+  }) async {
+    final isDe = _isGermanLocale(languageCode);
+    final defaultLoc = _defaultLocation(languageCode: languageCode);
     final fileName = file.uri.pathSegments.last
         .replaceAll(RegExp(r'\.fit$', caseSensitive: false), '');
     final fallbackTitle = 'Coospo $fileName';
 
     if (bytes.length < 14) {
-      debugPrint('Archivo FIT demasiado corto (${bytes.length} bytes).');
-      return _fallbackFitActivity(fallbackTitle, fileHash);
+      debugPrint(
+        isDe
+            ? 'FIT-Datei zu kurz (${bytes.length} Bytes).'
+            : 'Archivo FIT demasiado corto (${bytes.length} bytes).',
+      );
+      return _fallbackFitActivity(fallbackTitle, fileHash, defaultLoc);
     }
 
     final headerSize = bytes[0];
     if (bytes.length < headerSize) {
-      debugPrint('Cabecera FIT incompleta: headerSize=$headerSize');
-      return _fallbackFitActivity(fallbackTitle, fileHash);
+      debugPrint(
+        isDe
+            ? 'FIT-Header unvollständig: headerSize=$headerSize'
+            : 'Cabecera FIT incompleta: headerSize=$headerSize',
+      );
+      return _fallbackFitActivity(fallbackTitle, fileHash, defaultLoc);
     }
 
     final view = ByteData.sublistView(bytes);
@@ -217,7 +378,11 @@ class ActivityImportService {
     if (headerSize >= 12) {
       final sig = String.fromCharCodes(bytes.sublist(8, 12));
       if (sig != '.FIT') {
-        debugPrint('Firma FIT inesperada: "$sig"');
+        debugPrint(
+          isDe
+              ? 'Unerwartete FIT-Signatur: "$sig"'
+              : 'Firma FIT inesperada: "$sig"',
+        );
       }
     }
 
@@ -234,13 +399,16 @@ class ActivityImportService {
       final recordHeader = bytes[offset];
       offset += 1;
 
-      // Compressed Timestamp Header (bit 7 == 1)
       if ((recordHeader & 0x80) != 0) {
         final localMsgType = (recordHeader >> 5) & 0x03;
         final timeOffset = recordHeader & 0x1F;
         final def = localDefs[localMsgType];
         if (def == null) {
-          debugPrint('Mensaje FIT comprimido sin definición previa (local=$localMsgType)');
+          debugPrint(
+            isDe
+                ? 'Komprimierte FIT-Nachricht ohne Definition (local=$localMsgType)'
+                : 'Mensaje FIT comprimido sin definición previa (local=$localMsgType)',
+          );
           break;
         }
 
@@ -278,7 +446,7 @@ class ActivityImportService {
       if (isDefinition) {
         if (offset + 5 > dataEnd) break;
 
-        offset += 1; // reserved byte
+        offset += 1;
         final archByte = bytes[offset];
         offset += 1;
         final isBigEndian = archByte == 1;
@@ -331,7 +499,11 @@ class ActivityImportService {
       } else {
         final def = localDefs[localMsgType];
         if (def == null) {
-          debugPrint('Mensaje de datos FIT sin definición previa (local=$localMsgType) en offset $offset');
+          debugPrint(
+            isDe
+                ? 'FIT-Datennachricht ohne Definition (local=$localMsgType) bei Offset $offset'
+                : 'Mensaje de datos FIT sin definición previa (local=$localMsgType) en offset $offset',
+          );
           break;
         }
 
@@ -365,20 +537,30 @@ class ActivityImportService {
       return _buildFromSessionOrFallback(
         title: fallbackTitle,
         fileHash: fileHash,
+        location: defaultLoc,
         session: sessionSummary,
       );
     }
+
+    final resolvedLoc = await _resolveStartLocation(
+      lat: trackPoints.first.lat,
+      lng: trackPoints.first.lng,
+      languageCode: languageCode,
+    );
 
     return _buildParsedActivity(
       title: fallbackTitle,
       sport: 'Ciclismo',
       fileHash: fileHash,
+      location: resolvedLoc,
       points: trackPoints,
       overrideStartTime: sessionSummary.startTime,
       overrideTotalSeconds: sessionSummary.totalElapsedSeconds?.round(),
       overrideMovingSeconds: sessionSummary.totalTimerSeconds?.round(),
       overrideDistanceKm: sessionSummary.totalDistanceMeters != null
-          ? double.parse((sessionSummary.totalDistanceMeters! / 1000.0).toStringAsFixed(2))
+          ? double.parse(
+              (sessionSummary.totalDistanceMeters! / 1000.0).toStringAsFixed(2),
+            )
           : null,
       overrideAscentM: sessionSummary.totalAscentMeters != null
           ? double.parse(sessionSummary.totalAscentMeters!.toStringAsFixed(1))
@@ -419,7 +601,8 @@ class ActivityImportService {
         final extracted = <int>[];
         for (int i = 0; i < count; i++) {
           final itemOffset = cursor + (i * typeSize);
-          final raw = _readRawInt(bytes, itemOffset, typeSize, baseTypeNum, endian);
+          final raw =
+              _readRawInt(bytes, itemOffset, typeSize, baseTypeNum, endian);
           if (raw != null) {
             extracted.add(raw);
           }
@@ -532,23 +715,32 @@ class ActivityImportService {
       final altRaw = firstInt(2);
       final speedRaw = firstInt(6);
 
-      final DateTime? pointTime =
-          (tsRaw != null && tsRaw > 0) ? _fitEpochUtc.add(Duration(seconds: tsRaw)).toLocal() : null;
+      final DateTime? pointTime = (tsRaw != null && tsRaw > 0)
+          ? _fitEpochUtc.add(Duration(seconds: tsRaw)).toLocal()
+          : null;
 
-      final double? altitudeM =
-          (altRaw != null && altRaw != _invalidUint16) ? (altRaw / 5.0) - 500.0 : null;
+      final double? altitudeM = (altRaw != null && altRaw != _invalidUint16)
+          ? (altRaw / 5.0) - 500.0
+          : null;
 
-      final double? speedMs =
-          (speedRaw != null && speedRaw != _invalidUint16) ? (speedRaw / 1000.0) : null;
+      final double? speedMs = (speedRaw != null && speedRaw != _invalidUint16)
+          ? (speedRaw / 1000.0)
+          : null;
 
-      final double? distanceM =
-          (distRaw != null && distRaw != _invalidUint32) ? (distRaw / 100.0) : null;
+      final double? distanceM = (distRaw != null && distRaw != _invalidUint32)
+          ? (distRaw / 100.0)
+          : null;
 
-      if (latRaw != null && lonRaw != null && latRaw != _invalidSint32 && lonRaw != _invalidSint32) {
+      if (latRaw != null &&
+          lonRaw != null &&
+          latRaw != _invalidSint32 &&
+          lonRaw != _invalidSint32) {
         final lat = latRaw * (180.0 / 2147483648.0);
         final lng = lonRaw * (180.0 / 2147483648.0);
 
-        if (lat.abs() <= 90.0 && lng.abs() <= 180.0 && !(lat == 0.0 && lng == 0.0)) {
+        if (lat.abs() <= 90.0 &&
+            lng.abs() <= 180.0 &&
+            !(lat == 0.0 && lng == 0.0)) {
           points.add(
             TrackPoint(
               lat: lat,
@@ -574,7 +766,8 @@ class ActivityImportService {
       final maxAltRaw = firstInt(71);
 
       if (startTimeRaw != null && startTimeRaw > 0) {
-        session.startTime = _fitEpochUtc.add(Duration(seconds: startTimeRaw)).toLocal();
+        session.startTime =
+            _fitEpochUtc.add(Duration(seconds: startTimeRaw)).toLocal();
       }
       if (elapsedRaw != null && elapsedRaw > 0) {
         session.totalElapsedSeconds = elapsedRaw / 1000.0;
@@ -603,12 +796,15 @@ class ActivityImportService {
   ParsedActivity _buildFromSessionOrFallback({
     required String title,
     required String fileHash,
+    required String location,
     required _FitSessionSummary session,
   }) {
     final totalSecs = session.totalElapsedSeconds?.round() ?? 0;
     final movingSecs = session.totalTimerSeconds?.round() ?? totalSecs;
     final distKm = session.totalDistanceMeters != null
-        ? double.parse((session.totalDistanceMeters! / 1000.0).toStringAsFixed(2))
+        ? double.parse(
+            (session.totalDistanceMeters! / 1000.0).toStringAsFixed(2),
+          )
         : 0.0;
     final ascentM = session.totalAscentMeters != null
         ? double.parse(session.totalAscentMeters!.toStringAsFixed(1))
@@ -637,12 +833,16 @@ class ActivityImportService {
       maxGradePercentage: 0.0,
       encodedPolyline: '',
       fileHash: fileHash,
-      location: 'Brenes, Sevilla',
+      location: location,
       points: const [],
     );
   }
 
-  ParsedActivity _fallbackFitActivity(String title, String fileHash) {
+  ParsedActivity _fallbackFitActivity(
+    String title,
+    String fileHash,
+    String location,
+  ) {
     return ParsedActivity(
       title: title,
       sport: 'Ciclismo',
@@ -657,7 +857,7 @@ class ActivityImportService {
       maxGradePercentage: 0.0,
       encodedPolyline: '',
       fileHash: fileHash,
-      location: 'Brenes, Sevilla',
+      location: location,
       points: const [],
     );
   }
@@ -666,6 +866,7 @@ class ActivityImportService {
     required String title,
     required String sport,
     required String fileHash,
+    required String location,
     required List<TrackPoint> points,
     DateTime? overrideStartTime,
     int? overrideTotalSeconds,
@@ -687,7 +888,8 @@ class ActivityImportService {
       final prev = points[i - 1];
       final curr = points[i];
 
-      final segMeters = _haversineMeters(prev.lat, prev.lng, curr.lat, curr.lng);
+      final segMeters =
+          _haversineMeters(prev.lat, prev.lng, curr.lat, curr.lng);
       totalMeters += segMeters;
 
       if (curr.altitude != null && curr.altitude! > maxAltitude) {
@@ -737,32 +939,37 @@ class ActivityImportService {
         ? overrideTotalSeconds
         : computedTotalSecs;
     final computedMovingSecs = movingSecs > 0 ? movingSecs : totalSecs;
-    final movingSecsFinal = (overrideMovingSeconds != null && overrideMovingSeconds > 0)
-        ? overrideMovingSeconds
-        : computedMovingSecs;
+    final movingSecsFinal =
+        (overrideMovingSeconds != null && overrideMovingSeconds > 0)
+            ? overrideMovingSeconds
+            : computedMovingSecs;
 
-    final distanceKmFinal = (overrideDistanceKm != null && overrideDistanceKm > 0)
-        ? overrideDistanceKm
-        : double.parse((totalMeters / 1000.0).toStringAsFixed(2));
+    final distanceKmFinal =
+        (overrideDistanceKm != null && overrideDistanceKm > 0)
+            ? overrideDistanceKm
+            : double.parse((totalMeters / 1000.0).toStringAsFixed(2));
 
     final ascentMFinal = (overrideAscentM != null && overrideAscentM > 0)
         ? overrideAscentM
         : double.parse(ascentMeters.toStringAsFixed(1));
 
     final effectiveSecs = movingSecsFinal > 0 ? movingSecsFinal : totalSecs;
-    final computedAvgSpeed =
-        effectiveSecs > 0 ? ((distanceKmFinal * 1000.0) / effectiveSecs) * 3.6 : 0.0;
-    final avgSpeedFinal = (overrideAvgSpeedKmh != null && overrideAvgSpeedKmh > 0)
-        ? overrideAvgSpeedKmh
-        : double.parse(computedAvgSpeed.toStringAsFixed(1));
+    final computedAvgSpeed = effectiveSecs > 0
+        ? ((distanceKmFinal * 1000.0) / effectiveSecs) * 3.6
+        : 0.0;
+    final avgSpeedFinal =
+        (overrideAvgSpeedKmh != null && overrideAvgSpeedKmh > 0)
+            ? overrideAvgSpeedKmh
+            : double.parse(computedAvgSpeed.toStringAsFixed(1));
 
     final maxSpeedFinal = (overrideMaxSpeedKmh != null && overrideMaxSpeedKmh > 0)
         ? overrideMaxSpeedKmh
         : double.parse(maxSpeed.toStringAsFixed(1));
 
-    final maxAltitudeFinal = (overrideMaxAltitudeM != null && overrideMaxAltitudeM != 0)
-        ? overrideMaxAltitudeM
-        : double.parse(maxAltitude.toStringAsFixed(1));
+    final maxAltitudeFinal =
+        (overrideMaxAltitudeM != null && overrideMaxAltitudeM != 0)
+            ? overrideMaxAltitudeM
+            : double.parse(maxAltitude.toStringAsFixed(1));
 
     final polyline = _encodePolyline(points);
 
@@ -780,7 +987,7 @@ class ActivityImportService {
       maxGradePercentage: double.parse(maxGrade.toStringAsFixed(2)),
       encodedPolyline: polyline,
       fileHash: fileHash,
-      location: 'Brenes, Sevilla',
+      location: location,
       points: points,
     );
   }
@@ -825,38 +1032,35 @@ class ActivityImportService {
     result.writeCharCode(num + 63);
   }
 
-  Future<bool> uploadToSupabase(ParsedActivity activity) async {
-    final user = _supabase.auth.currentUser;
-    if (user == null) {
-      debugPrint('No hay usuario autenticado en Supabase para subir la actividad.');
+  Future<bool> uploadToNeon(
+    ParsedActivity activity, {
+    String? languageCode,
+  }) async {
+    final isDe = _isGermanLocale(languageCode);
+    final activeProfileId = NeonApiService.activeProfile?.id.trim();
+
+    if (activeProfileId == null || activeProfileId.isEmpty) {
+      debugPrint(
+        isDe
+            ? 'Kein aktives Geräteprofil gesetzt; Upload abgebrochen: ${activity.title}'
+            : 'No hay perfil activo en el dispositivo; subida cancelada: ${activity.title}',
+      );
       return false;
     }
 
-    try {
-      await _supabase.from('activities').insert({
-        'user_id': user.id,
-        'title': activity.title,
-        'sport': activity.sport,
-        'distance_km': activity.distanceKm,
-        'ascent_m': activity.ascentM,
-        'max_altitude_m': activity.maxAltitudeM,
-        'avg_speed_kmh': activity.avgSpeedKmh,
-        'max_speed_kmh': activity.maxSpeedKmh,
-        'max_grade_percentage': activity.maxGradePercentage,
-        'moving_seconds': activity.movingSeconds,
-        'total_seconds': activity.totalSeconds,
-        'route_polyline': activity.encodedPolyline,
-        'start_time': activity.startTime.toIso8601String(),
-        'location': activity.location,
-        'photos': <String>[],
-        'file_hash': activity.fileHash,
-        'splits': [],
-      });
-      debugPrint('Actividad subida a Supabase: ${activity.title}');
-      return true;
-    } catch (e) {
-      debugPrint('Error subiendo actividad a Supabase: $e');
+    if (!NeonApiService.isConfigured) {
+      debugPrint(
+        isDe
+            ? 'Neon-API noch nicht konfiguriert; Aktivität ausstehend: ${activity.title}'
+            : 'API de Neon aún no configurada; actividad pendiente: ${activity.title}',
+      );
       return false;
     }
+
+    final created = await _neonApi.createActivity(
+      activity.toNeonPayload(profileId: activeProfileId),
+      languageCode: languageCode,
+    );
+    return created.isNotEmpty;
   }
 }

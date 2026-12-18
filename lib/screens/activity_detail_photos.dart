@@ -1,7 +1,10 @@
+﻿import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../main.dart';
+import '../services/neon_api_service.dart';
 
 class ActivityDetailPhotos extends StatefulWidget {
   final dynamic activityId;
@@ -18,12 +21,77 @@ class ActivityDetailPhotos extends StatefulWidget {
 }
 
 class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
-  late List _photos;
+  final NeonApiService _neonApi = NeonApiService();
+  late List<String> _photos;
 
   @override
   void initState() {
     super.initState();
-    _photos = List.from(widget.initialPhotos);
+    _photos = widget.initialPhotos
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  String? get _resolvedBaseUrl {
+    final raw = NeonApiService.baseUrl.trim();
+    if (raw.isEmpty || raw.contains('TU-BACKEND')) {
+      return null;
+    }
+    return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
+
+  Future<String?> _uploadPhotoAndGetUrl(File file) async {
+    final baseUrl = _resolvedBaseUrl;
+    if (baseUrl == null) {
+      return file.path;
+    }
+
+    final uri = Uri.parse('$baseUrl/activities/${widget.activityId}/photos');
+    final request = http.MultipartRequest('POST', uri);
+    request.headers.addAll(_neonApi.authHeaders());
+    request.files.add(await http.MultipartFile.fromPath('photo', file.path));
+
+    final streamedResponse = await request.send();
+    final responseBody = await streamedResponse.stream.bytesToString();
+
+    if (streamedResponse.statusCode < 200 ||
+        streamedResponse.statusCode >= 300) {
+      throw Exception('HTTP ${streamedResponse.statusCode}: $responseBody');
+    }
+
+    if (responseBody.trim().isEmpty) return file.path;
+    final decoded = jsonDecode(responseBody);
+    if (decoded is Map<String, dynamic>) {
+      final url = decoded['url'] ?? decoded['photo_url'];
+      if (url != null && url.toString().trim().isNotEmpty) {
+        return url.toString().trim();
+      }
+    }
+    return file.path;
+  }
+
+  Future<void> _syncPhotosToApi() async {
+    final baseUrl = _resolvedBaseUrl;
+    if (widget.activityId == null || baseUrl == null) {
+      return;
+    }
+
+    final uri = Uri.parse('$baseUrl/activities/${widget.activityId}/photos');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      ..._neonApi.authHeaders(),
+    };
+
+    final response = await http.patch(
+      uri,
+      headers: headers,
+      body: jsonEncode({'photos': _photos}),
+    );
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('HTTP ${response.statusCode}: ${response.body}');
+    }
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -34,56 +102,55 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
 
       if (image != null) {
         if (mounted) {
+          final isGerman = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Subiendo foto...'),
+            SnackBar(
+              content: Text(
+                isGerman ? 'Foto wird hochgeladen...' : 'Subiendo foto...',
+              ),
               backgroundColor: Colors.blueAccent,
-              duration: Duration(seconds: 2),
+              duration: const Duration(seconds: 2),
             ),
           );
         }
 
-        final supabase = Supabase.instance.client;
         final file = File(image.path);
-        final fileExt = image.path.split('.').last;
-        final fileName =
-            'photo_${DateTime.now().millisecondsSinceEpoch}.$fileExt';
+        final String resolvedUrl =
+            await _uploadPhotoAndGetUrl(file) ?? file.path;
 
-        await supabase.storage.from('activity_photos').upload(
-              fileName,
-              file,
-              fileOptions:
-                  const FileOptions(cacheControl: '3600', upsert: true),
-            );
-
-        final String signedUrl = await supabase.storage
-            .from('activity_photos')
-            .createSignedUrl(fileName, 60 * 60 * 24 * 365);
-
+        if (!mounted) return;
         setState(() {
-          _photos.add(signedUrl);
+          _photos.add(resolvedUrl);
         });
 
         if (widget.activityId != null) {
-          await supabase.from('activities').update({
-            'photos': _photos,
-          }).eq('id', widget.activityId);
+          await _syncPhotosToApi();
         }
 
         if (mounted) {
+          final isGerman = AppStrings.of(context).isGerman;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('¡Foto subida correctamente!'),
-              backgroundColor: Color(0xFFFC5200),
+            SnackBar(
+              content: Text(
+                isGerman
+                    ? 'Foto erfolgreich hochgeladen!'
+                    : '¡Foto subida correctamente!',
+              ),
+              backgroundColor: const Color(0xFFFC5200),
             ),
           );
         }
       }
     } catch (e) {
       if (mounted) {
+        final isGerman = AppStrings.of(context).isGerman;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error al subir foto: $e'),
+            content: Text(
+              isGerman
+                  ? 'Fehler beim Hochladen des Fotos: $e'
+                  : 'Error al subir foto: $e',
+            ),
             backgroundColor: Colors.red,
           ),
         );
@@ -92,7 +159,8 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
   }
 
   void _openFullScreenPhoto(String imagePath) {
-    final isNetwork = imagePath.startsWith('http');
+    final isNetwork =
+        imagePath.startsWith('http://') || imagePath.startsWith('https://');
 
     Navigator.push(
       context,
@@ -122,15 +190,19 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isGerman = AppStrings.of(context).isGerman;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Fotos y Recuerdos de la Ruta',
-              style: TextStyle(
+            Text(
+              isGerman
+                  ? 'Routenfotos & Erinnerungen'
+                  : 'Fotos y Recuerdos de la Ruta',
+              style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
@@ -141,7 +213,7 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
                 IconButton(
                   onPressed: () => _pickImage(ImageSource.camera),
                   icon: const Icon(Icons.camera_alt, color: Color(0xFFFC5200)),
-                  tooltip: 'Hacer foto',
+                  tooltip: isGerman ? 'Foto aufnehmen' : 'Hacer foto',
                 ),
                 IconButton(
                   onPressed: () => _pickImage(ImageSource.gallery),
@@ -149,7 +221,8 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
                     Icons.photo_library,
                     color: Colors.lightBlueAccent,
                   ),
-                  tooltip: 'Elegir de galería',
+                  tooltip:
+                      isGerman ? 'Aus Galerie wählen' : 'Elegir de galería',
                 ),
               ],
             ),
@@ -162,13 +235,15 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
             decoration: BoxDecoration(
               color: const Color(0xFF1A1D24),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withOpacity(0.08)),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
-            child: const Center(
+            child: Center(
               child: Text(
-                'No hay fotos añadidas todavía.\nUsa los iconos de arriba para capturar o añadir fotos.',
+                isGerman
+                    ? 'Noch keine Fotos hinzugefügt.\nNutze die Symbole oben zum Aufnehmen oder Hinzufügen.'
+                    : 'No hay fotos añadidas todavía.\nUsa los iconos de arriba para capturar o añadir fotos.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ),
           )
@@ -179,8 +254,9 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
               scrollDirection: Axis.horizontal,
               itemCount: _photos.length,
               itemBuilder: (context, index) {
-                final photoUrl = _photos[index].toString();
-                final isNetwork = photoUrl.startsWith('http');
+                final photoUrl = _photos[index];
+                final isNetwork = photoUrl.startsWith('http://') ||
+                    photoUrl.startsWith('https://');
 
                 return Padding(
                   padding: const EdgeInsets.only(right: 10),
@@ -198,7 +274,7 @@ class _ActivityDetailPhotosState extends State<ActivityDetailPhotos> {
                                 return Container(
                                   width: 110,
                                   height: 110,
-                                  color: Colors.red.withOpacity(0.3),
+                                  color: Colors.red.withValues(alpha: 0.3),
                                   padding: const EdgeInsets.all(4),
                                   child: Center(
                                     child: Text(

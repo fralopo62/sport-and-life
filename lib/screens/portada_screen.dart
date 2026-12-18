@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../main.dart';
 
 class PortadaRemolinoScreen extends StatefulWidget {
   final Widget nextScreen;
@@ -26,7 +27,7 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
   void initState() {
     super.initState();
 
-    // Duración total de 6 segundos: el remolino se despliega durante los primeros ~2.5s
+    // Duración total de 6 segundos: el remolino se despliega durante los primeros ~2.7s
     // y las fotos quedan visibles hasta completar los 6 segundos.
     _controller = AnimationController(
       vsync: this,
@@ -37,11 +38,11 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
       TweenSequenceItem(
         tween: Tween<double>(begin: 0.02, end: 1.0)
             .chain(CurveTween(curve: Curves.easeOutCubic)),
-        weight: 45, // primeros ~2.7s desplegándose desde el centro
+        weight: 45,
       ),
       TweenSequenceItem(
         tween: ConstantTween<double>(1.0),
-        weight: 55, // resto hasta los 6s estable en su posición
+        weight: 55,
       ),
     ]).animate(_controller);
 
@@ -75,8 +76,42 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
     super.dispose();
   }
 
+  Widget _buildAssetPhoto(
+    String assetPath, {
+    required double width,
+    required double height,
+    required double radius,
+  }) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: Image.asset(
+        assetPath,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return Container(
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1D24),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: const Icon(
+              Icons.image_not_supported,
+              color: Colors.grey,
+              size: 28,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final topPhotoWidth = screenWidth * 0.75;
     final bottomPhotoWidth = (topPhotoWidth - 12) / 2;
@@ -84,70 +119,95 @@ class _PortadaRemolinoScreenState extends State<PortadaRemolinoScreen>
     return Scaffold(
       backgroundColor: const Color(0xFF0F1115),
       body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: _goToNextScreen,
-        child: Center(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              // Giro en remolino que va frenando suavemente hasta 0 radianes
-              final double progress = (_controller.value / 0.45).clamp(0.0, 1.0);
-              final double spinAngle =
-                  (1.0 - Curves.easeOutCubic.transform(progress)) * (math.pi * 4);
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'SPORT & LIFE',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 2.2,
+                        color: Color(0xFFFC5200),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    AnimatedBuilder(
+                      animation: _controller,
+                      builder: (context, child) {
+                        final double progress =
+                            (_controller.value / 0.45).clamp(0.0, 1.0);
+                        final double spinAngle =
+                            (1.0 - Curves.easeOutCubic.transform(progress)) *
+                                (math.pi * 4);
 
-              return Opacity(
-                opacity: _opacityAnimation.value,
-                child: Transform.rotate(
-                  angle: spinAngle,
-                  alignment: Alignment.center,
-                  child: Transform.scale(
-                    scale: _scaleAnimation.value,
-                    alignment: Alignment.center,
-                    child: child,
-                  ),
-                ),
-              );
-            },
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Image.asset(
-                    'assets/images/foto1.jpg',
-                    width: topPhotoWidth,
-                    height: topPhotoWidth * 0.68,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: topPhotoWidth,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.asset(
-                          'assets/images/foto2.jpg',
-                          width: bottomPhotoWidth,
-                          height: bottomPhotoWidth * 0.95,
-                          fit: BoxFit.cover,
-                        ),
+                        return Opacity(
+                          opacity: _opacityAnimation.value,
+                          child: Transform.rotate(
+                            angle: spinAngle,
+                            alignment: Alignment.center,
+                            child: Transform.scale(
+                              scale: _scaleAnimation.value,
+                              alignment: Alignment.center,
+                              child: child,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildAssetPhoto(
+                            'assets/images/foto1.jpg',
+                            width: topPhotoWidth,
+                            height: topPhotoWidth * 0.68,
+                            radius: 16,
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: topPhotoWidth,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _buildAssetPhoto(
+                                  'assets/images/foto2.jpg',
+                                  width: bottomPhotoWidth,
+                                  height: bottomPhotoWidth * 0.95,
+                                  radius: 14,
+                                ),
+                                _buildAssetPhoto(
+                                  'assets/images/foto3.jpg',
+                                  width: bottomPhotoWidth,
+                                  height: bottomPhotoWidth * 0.95,
+                                  radius: 14,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.asset(
-                          'assets/images/foto3.jpg',
-                          width: bottomPhotoWidth,
-                          height: bottomPhotoWidth * 0.95,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                bottom: 18,
+                right: 20,
+                child: Text(
+                  strings.isGerman ? 'Tippen zum Überspringen' : 'Toca para continuar',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.45),
+                    fontSize: 12,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
