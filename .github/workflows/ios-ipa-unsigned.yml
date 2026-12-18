@@ -1,0 +1,43 @@
+﻿name: iOS Unsigned IPA (Artifact)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install CocoaPods dependencies
+        run: pod install
+        working-directory: ios
+
+      - name: Inject Google Maps iOS API Key
+        env:
+          IOS_GOOGLE_MAPS_API_KEY: ${{ secrets.IOS_GOOGLE_MAPS_API_KEY }}
+        run: |
+          if [ -n "$IOS_GOOGLE_MAPS_API_KEY" ]; then
+            /usr/libexec/PlistBuddy -c "Set :GMSApiKey $IOS_GOOGLE_MAPS_API_KEY" ios/Runner/Info.plist || \
+            /usr/libexec/PlistBuddy -c "Add :GMSApiKey string $IOS_GOOGLE_MAPS_API_KEY" ios/Runner/Info.plist
+          fi
+
+      - name: Build iOS without codesign
+        run: flutter build ios --no-codesign --release
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r SportAndLife-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sport-and-life-ios-unsigned-ipa
+          path: SportAndLife-unsigned.ipa
+          retention-days: 30
