@@ -1,4 +1,4 @@
-﻿name: iOS Check
+name: iOS Check
 
 on:
   workflow_dispatch:
@@ -28,4 +28,14 @@ jobs:
       - if: hashFiles('ios/Podfile') != ''
         run: pod install --repo-update
         working-directory: ios
+      - name: Inject Google Maps iOS API Key
+        if: ${{ secrets.IOS_GOOGLE_MAPS_API_KEY != '' }}
+        env:
+          GMS_API_KEY: ${{ secrets.IOS_GOOGLE_MAPS_API_KEY }}
+        run: |
+          if /usr/libexec/PlistBuddy -c "Print :GMSApiKey" ios/Runner/Info.plist >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c "Set :GMSApiKey $GMS_API_KEY" ios/Runner/Info.plist
+          else
+            /usr/libexec/PlistBuddy -c "Add :GMSApiKey string $GMS_API_KEY" ios/Runner/Info.plist
+          fi
       - run: flutter build ios --no-codesign
