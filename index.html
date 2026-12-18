@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TeamTracker Web - Panel Familiar</title>
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Chart.js para Estadísticas y Altimetría -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Supabase JS Client Global CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <!-- Google Maps API Oficial (con librería geometry) -->
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBVAMlOUgY6LcBMXMrrlwTbVezfxK6HmW0&libraries=geometry" async defer></script>
+
+    <!-- Iconos FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Fuentes Google Fonts (Inter) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            green: '#10b981',
+                            lime: '#84cc16',
+                            cyan: '#06b6d4',
+                            orange: '#f97316',
+                            darkBg: '#0b0f19',
+                            cardBg: '#1e293b',
+                            border: '#334155'
+                        }
+                    },
+                    fontFamily: { sans: ['Inter', 'sans-serif'] }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #f1f5f9; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-lime-500 selection:text-black">
+
+    <!-- PANTALLA DE ACCESO PRIVADO (PIN ÚNICO) -->
+    <div id="pinLockScreen" class="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-800 p-8 rounded-2xl max-w-md w-full shadow-2xl text-center space-y-6 relative overflow-hidden">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-lime-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-lime-500/20">
+                <i class="fa-solid fa-lock text-slate-950 text-2xl"></i>
+            </div>
+            <div>
+                <h2 class="text-2xl font-extrabold text-slate-100">Acceso Privado Familiar</h2>
+                <p class="text-xs text-slate-400 mt-1">Introduce el PIN de 6 dígitos para acceder a TeamTracker</p>
+            </div>
+            <div class="my-4">
+                <input type="password" id="singlePinInput" maxlength="6" placeholder="••••••" class="w-full h-14 text-center text-3xl font-bold tracking-widest bg-slate-950 border border-slate-700 rounded-xl text-lime-400 focus:border-lime-400 focus:outline-none transition-all shadow-inner" onkeydown="handlePinKeydown(event)">
+            </div>
+            <p id="pinError" class="text-xs text-rose-400 h-4 font-medium hidden">PIN incorrecto (Predeterminado: 123456)</p>
+            <button onclick="verifyPin()" class="w-full py-3 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold transition-all shadow-lg shadow-lime-500/20">
+                Desbloquear Panel
+            </button>
+            <p class="text-[11px] text-slate-500">PIN de prueba: <span class="text-slate-300 font-mono">123456</span></p>
+        </div>
+    </div>
+
+    <!-- Toast Notificaciones -->
+    <div id="toastNotification" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 bg-slate-900 border border-lime-500/50 text-slate-100 px-4 py-3 rounded-xl shadow-2xl flex items-center space-x-3 pointer-events-none">
+        <i id="toastIcon" class="fa-solid fa-circle-check text-lime-400 text-lg"></i>
+        <span id="toastMessage" class="text-sm font-medium">Operación realizada con éxito</span>
+    </div>
+
+    <!-- BARRA SUPERIOR -->
+    <header class="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-8 py-3 transition-all">
+        <div class="max-w-7xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('dashboard')">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-lime-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-lime-500/20">
+                    <i class="fa-solid fa-person-biking text-slate-950 text-xl font-bold"></i>
+                </div>
+                <div>
+                    <span class="text-xl font-extrabold tracking-tight bg-gradient-to-r from-lime-400 via-emerald-400 to-cyan-400 bg-clip-text text-transparent">TeamTracker Web</span>
+                    <span class="hidden sm:inline-block ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-lime-400 border border-slate-700 inline-flex items-center gap-1.5">
+                        <span id="supabaseStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Supabase Cloud
+                    </span>
+                </div>
+            </div>
+
+            <!-- Navegación por Pestañas -->
+            <nav class="hidden md:flex items-center space-x-1 lg:space-x-2 bg-slate-950/60 p-1.5 rounded-xl border border-slate-800/80">
+                <button id="nav-dashboard" onclick="switchTab('dashboard')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center space-x-2 bg-lime-500 text-slate-950 shadow-md">
+                    <i class="fa-solid fa-house"></i><span>Muro de Actividades</span>
+                </button>
+                <button id="nav-segments" onclick="switchTab('segments')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-route"></i><span>Segmentos</span>
+                </button>
+                <button id="nav-stats" onclick="switchTab('stats')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-chart-column"></i><span>Estadísticas</span>
+                </button>
+                <button id="nav-bikes" onclick="switchTab('bikes')" class="nav-btn px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all flex items-center space-x-2">
+                    <i class="fa-solid fa-wrench"></i><span>Garaje / Material</span>
+                </button>
+            </nav>
+
+            <!-- Selector de Miembro Activo -->
+            <div class="flex items-center space-x-3">
+                <div class="relative inline-block">
+                    <button id="userDropdownBtn" onclick="toggleUserDropdown()" class="flex items-center space-x-2.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 px-3 py-1.5 rounded-xl transition-all">
+                        <img id="activeAvatar" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" alt="Avatar" class="w-7 h-7 rounded-full object-cover ring-2 ring-lime-400/50">
+                        <span id="activeUserName" class="text-sm font-medium text-slate-200 hidden sm:inline">Toda la familia</span>
+                        <i class="fa-solid fa-chevron-down text-xs text-slate-400 ml-1"></i>
+                    </button>
+                    <div id="userDropdown" class="hidden absolute right-0 mt-2 w-60 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl py-2 z-50">
+                        <div class="px-3 py-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Deportista Activo</div>
+                        <button onclick="filterByUser('Toda la familia', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-lime-400 flex items-center space-x-2">
+                            <i class="fa-solid fa-users text-xs text-lime-400"></i><span>Toda la familia</span>
+                        </button>
+                        <div class="border-t border-slate-800 my-1"></div>
+                        <div id="userDropdownMembers"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenedor Principal -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 lg:px-8 py-6 space-y-8">
+
+        <!-- ==================== MURO DE ACTIVIDADES ==================== -->
+        <div id="section-dashboard" class="tab-content space-y-6">
+
+            <!-- Tarjetas KPI Superior -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Distancia Mensual</p>
+                    <h3 class="text-2xl font-extrabold text-lime-400 mt-1">428.5 <span class="text-sm font-normal text-slate-300">km</span></h3>
+                </div>
+                <div class="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Desnivel Positivo</p>
+                    <h3 class="text-2xl font-extrabold text-cyan-400 mt-1">4,920 <span class="text-sm font-normal text-slate-300">m</span></h3>
+                </div>
+                <div class="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Actividades Totales</p>
+                    <h3 class="text-2xl font-extrabold text-orange-400 mt-1" id="kpiTotalActivities">--</h3>
+                </div>
+                <div class="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl">
+                    <p class="text-xs font-semibold text-slate-400 uppercase">Estado Base de Datos</p>
+                    <h3 class="text-xl font-extrabold text-amber-400 mt-1" id="supabaseKpiStatus">Conectando...</h3>
+                </div>
+            </div>
+
+            <!-- Feed y Columna Lateral -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                
+                <!-- Feed de Actividades (Izquierda) -->
+                <div class="lg:col-span-2 space-y-4" id="activitiesFeed">
+                    <div class="text-center py-10 text-slate-500">Cargando actividades desde Supabase...</div>
+                </div>
+
+                <!-- Columna Lateral (Derecha) -->
+                <div class="space-y-6">
+
+                    <!-- BOTÓN CARGAR RUTA COMPACTO -->
+                    <div class="bg-slate-900 border border-slate-800 hover:border-lime-500/50 p-4 rounded-2xl transition-all shadow-xl group cursor-pointer relative" onclick="triggerFileUpload()">
+                        <input type="file" id="gpxFileInput" accept=".gpx,.fit" class="hidden" onchange="uploadRouteToSupabase(this)">
+                        <div class="flex items-center space-x-3.5">
+                            <div class="w-11 h-11 rounded-xl bg-lime-500/10 text-lime-400 flex items-center justify-center border border-lime-500/20 group-hover:bg-lime-500 group-hover:text-slate-950 transition-all">
+                                <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-slate-100 text-sm">Cargar Ruta (.GPX / .FIT)</h4>
+                                <p class="text-[11px] text-slate-400">Procesar e importar GPS a la app</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Ranking Mensual Familiar -->
+                    <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+                        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                            <h3 class="font-bold text-slate-100 flex items-center gap-2">
+                                <i class="fa-solid fa-trophy text-amber-400"></i> Ranking Mensual
+                            </h3>
+                            <span class="text-[11px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded font-medium">Octubre</span>
+                        </div>
+                        <div class="space-y-3">
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/80">
+                                <div class="flex items-center space-x-3">
+                                    <span class="w-6 text-center font-extrabold text-amber-400 text-base">1º</span>
+                                    <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" class="w-9 h-9 rounded-full object-cover">
+                                    <div><p class="text-xs font-bold text-slate-200">Francisco López</p><p class="text-[10px] text-slate-400">14 actividades</p></div>
+                                </div>
+                                <span class="font-extrabold text-lime-400 text-sm">184.2 km</span>
+                            </div>
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/80">
+                                <div class="flex items-center space-x-3">
+                                    <span class="w-6 text-center font-extrabold text-slate-300 text-base">2º</span>
+                                    <img src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80" class="w-9 h-9 rounded-full object-cover">
+                                    <div><p class="text-xs font-bold text-slate-200">Ana María Gil</p><p class="text-[10px] text-slate-400">10 actividades</p></div>
+                                </div>
+                                <span class="font-extrabold text-cyan-400 text-sm">112.5 km</span>
+                            </div>
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/80">
+                                <div class="flex items-center space-x-3">
+                                    <span class="w-6 text-center font-extrabold text-amber-700 text-base">3º</span>
+                                    <img src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80" class="w-9 h-9 rounded-full object-cover">
+                                    <div><p class="text-xs font-bold text-slate-200">Marina López</p><p class="text-[10px] text-slate-400">6 actividades</p></div>
+                                </div>
+                                <span class="font-extrabold text-orange-400 text-sm">76.8 km</span>
+                            </div>
+                            <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/50 border border-slate-800/80">
+                                <div class="flex items-center space-x-3">
+                                    <span class="w-6 text-center font-bold text-slate-500 text-base">4º</span>
+                                    <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80" class="w-9 h-9 rounded-full object-cover">
+                                    <div><p class="text-xs font-bold text-slate-200">Philipp Singer</p><p class="text-[10px] text-slate-400">4 actividades</p></div>
+                                </div>
+                                <span class="font-extrabold text-purple-400 text-sm">55.0 km</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== SEGMENTOS ==================== -->
+        <div id="section-segments" class="tab-content hidden space-y-6">
+            <div class="flex justify-between items-center bg-slate-900 border border-slate-800 p-6 rounded-2xl">
+                <div>
+                    <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-route text-cyan-400"></i> Segmentos Familiares</h2>
+                    <p class="text-xs text-slate-400 mt-1">Sincroniza y cronometra tramos específicos en tus rutas de Supabase.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== ESTADÍSTICAS ==================== -->
+        <div id="section-stats" class="tab-content hidden space-y-6">
+            <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-chart-line text-lime-400"></i> Estadísticas Anuales</h2>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
+                    <h3 class="font-bold text-slate-200 text-sm mb-4">Progreso Mensual de Distancia (km)</h3>
+                    <div class="h-64"><canvas id="chart-km-monthly"></canvas></div>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
+                    <h3 class="font-bold text-slate-200 text-sm mb-4">Reparto de Desnivel Positivo (m)</h3>
+                    <div class="h-64 flex justify-center"><canvas id="chart-elevation-pie"></canvas></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== GARAJE / MATERIAL ==================== -->
+        <div id="section-bikes" class="tab-content hidden space-y-8">
+            <div class="flex justify-between items-center bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
+                <div>
+                    <h2 class="text-2xl font-extrabold text-slate-100 flex items-center gap-2">
+                        <i class="fa-solid fa-wrench text-orange-400"></i> Garaje Familiar
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-1">Edita y actualiza el material y bicicletas del equipo.</p>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-francisco" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-lime-400/80 mb-3 shadow-md">
+                    <button onclick="openAvatarModal('Francisco López', 'avatar-francisco')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-lime-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Francisco López</h4>
+                    <span class="text-[11px] bg-lime-500/10 text-lime-400 px-3 py-1 rounded-full font-semibold border border-lime-500/20 mt-2">Carretera / Admin</span>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-ana" src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-cyan-400/80 mb-3 shadow-md">
+                    <button onclick="openAvatarModal('Ana María Gil', 'avatar-ana')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-cyan-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Ana María Gil</h4>
+                    <span class="text-[11px] bg-cyan-500/10 text-cyan-400 px-3 py-1 rounded-full font-semibold border border-cyan-500/20 mt-2">MTB & Gravel</span>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-marina" src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-orange-400/80 mb-3 shadow-md">
+                    <button onclick="openAvatarModal('Marina López', 'avatar-marina')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-orange-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Marina López</h4>
+                    <span class="text-[11px] bg-orange-500/10 text-orange-400 px-3 py-1 rounded-full font-semibold border border-orange-500/20 mt-2">Sprint & Urbana</span>
+                </div>
+                <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl relative shadow-lg text-center flex flex-col items-center">
+                    <img id="avatar-philipp" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80" class="w-20 h-20 rounded-full object-cover ring-4 ring-purple-400/80 mb-3 shadow-md">
+                    <button onclick="openAvatarModal('Philipp Singer', 'avatar-philipp')" class="absolute top-3 right-3 bg-slate-950/80 hover:bg-slate-800 text-purple-400 p-2 rounded-full border border-slate-700 text-xs shadow-inner"><i class="fa-solid fa-camera"></i></button>
+                    <h4 class="font-bold text-slate-100 text-base">Philipp Singer</h4>
+                    <span class="text-[11px] bg-purple-500/10 text-purple-400 px-3 py-1 rounded-full font-semibold border border-purple-500/20 mt-2">Enduro & Ruta</span>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Modal Avatar -->
+    <div id="avatarModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full shadow-2xl space-y-5 p-6">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 id="avatarModalTitle" class="text-base font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar</h3>
+                <button onclick="closeAvatarModal()" class="text-slate-400 hover:text-slate-100"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <label class="block text-slate-400 font-semibold">Enlace web de la nueva imagen:</label>
+                <input type="text" id="newAvatarUrlInput" placeholder="https://..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-lime-400">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="closeAvatarModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs hover:bg-slate-700">Cancelar</button>
+                <button onclick="saveNewAvatar()" class="px-5 py-2 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold text-xs shadow-lg shadow-lime-500/20">Guardar Foto</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PÁGINA DETALLADA DE RUTA (GOOGLE MAPS CLÁSICO) -->
+    <div id="routeDetailPage" class="fixed inset-0 z-50 bg-[#0b0f19] hidden overflow-y-auto">
+        <div class="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+                <button onclick="closeRouteDetailPage()" class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs px-4 py-2 rounded-xl font-bold transition-all flex items-center gap-2">
+                    <i class="fa-solid fa-arrow-left"></i> Volver al Muro
+                </button>
+                <span class="text-xs text-lime-400 font-mono bg-slate-900 px-3 py-1 rounded-full border border-slate-800">Vista Detallada de Actividad</span>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-4">
+                <div>
+                    <h1 id="detailTitle" class="text-2xl lg:text-3xl font-extrabold text-slate-100"></h1>
+                    <p id="detailSubtitle" class="text-xs text-slate-400 mt-1"></p>
+                </div>
+                <!-- 8 Métricas Ampliadas y Normalizadas -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Distancia Total</p><p id="detailDistance" class="text-xl font-extrabold text-slate-100 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Desnivel Positivo</p><p id="detailElevation" class="text-xl font-extrabold text-lime-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Velocidad Media</p><p id="detailSpeed" class="text-xl font-extrabold text-cyan-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Velocidad Máxima</p><p id="detailMaxSpeed" class="text-xl font-extrabold text-orange-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Tiempo en Moverse</p><p id="detailDuration" class="text-xl font-extrabold text-slate-100 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Tiempo Transcurrido</p><p id="detailElapsedTime" class="text-xl font-extrabold text-slate-300 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Pendiente Máxima</p><p id="detailMaxGrade" class="text-xl font-extrabold text-amber-400 mt-0.5"></p></div>
+                    <div><p class="text-[11px] text-slate-400 uppercase font-medium">Temperatura</p><p id="detailTemperature" class="text-xl font-extrabold text-purple-400 mt-0.5"></p></div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl space-y-2">
+                <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2"><i class="fa-solid fa-map text-lime-400"></i> Google Maps - Recorrido Oficial</h3>
+                <div id="googleDetailMap" class="h-[650px] w-full rounded-xl border border-slate-800 overflow-hidden flex items-center justify-center bg-slate-950 text-slate-400 text-xs">
+                    Cargando Mapa...
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-2">
+                <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2"><i class="fa-solid fa-chart-area text-cyan-400"></i> Perfil de Altimetría y Relieve</h3>
+                <div class="h-56"><canvas id="detailElevationChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SCRIPT PRINCIPAL -->
+    <script>
+        const CORRECT_PIN = "123456";
+        const SUPABASE_URL = 'https://nksbxroquxrstakvnpbk.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rc2J4cm9xdXhyc3Rha3ZucGJrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEwMTg3NjQsImV4cCI6MjEwNjU5NDc2NH0.xkUD-kHWVeuShg0s3D2EHp3FpWPStjlQ0n9m2e1koLY';
+
+        let supabaseClient = null;
+        let activeFilterUser = 'Toda la familia';
+        let googleMapInstance = null;
+        let googlePolylineInstance = null;
+        let detailChartInstance = null;
+        let fetchedActivities = [];
+        let currentAvatarImgId = null;
+
+        const AVATARES = {
+            'Francisco López': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80',
+            'Ana María Gil': 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80',
+            'Marina López': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=150&q=80',
+            'Philipp Singer': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
+        };
+
+        function formatSecondsToHM(totalSecs) {
+            if (!totalSecs || isNaN(totalSecs) || totalSecs <= 0) return '1h 30m';
+            const hours = Math.floor(totalSecs / 3600);
+            const minutes = Math.floor((totalSecs % 3600) / 60);
+            if (hours > 0) {
+                return `${hours}h ${minutes}m`;
+            }
+            return `${minutes} min`;
+        }
+
+        function calculateMaxGrade(coords, altitudes) {
+            if (!coords || coords.length < 2 || !altitudes || altitudes.length < 2) return 8.5;
+            let maxGrade = 0;
+            const step = Math.max(1, Math.floor(coords.length / 50));
+            
+            for (let i = step; i < coords.length; i += step) {
+                const distKm = haversineDistance(coords[i - step].lat, coords[i - step].lng, coords[i].lat, coords[i].lng);
+                const distM = distKm * 1000;
+                const altDiffM = (altitudes[i] || 0) - (altitudes[i - step] || 0);
+
+                if (distM > 5 && altDiffM > 0) {
+                    const grade = (altDiffM / distM) * 100;
+                    if (grade > maxGrade && grade < 35) {
+                        maxGrade = grade;
+                    }
+                }
+            }
+            return maxGrade > 0 ? parseFloat(maxGrade.toFixed(1)) : 8.5;
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            if(sessionStorage.getItem('teamtracker_unlocked') === 'true') {
+                document.getElementById('pinLockScreen').classList.add('hidden');
+                initCharts();
+            }
+
+            try {
+                if (window.supabase && typeof window.supabase.createClient === 'function') {
+                    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+                    document.getElementById('supabaseStatusDot').className = "w-2 h-2 rounded-full bg-lime-400 animate-pulse";
+                    document.getElementById('supabaseKpiStatus').textContent = "Conectado";
+                    document.getElementById('supabaseKpiStatus').className = "text-xl font-extrabold text-lime-400 mt-1";
+                    loadActivitiesFromSupabase();
+                } else {
+                    useFallbackData();
+                }
+            } catch (e) {
+                useFallbackData();
+            }
+        });
+
+        async function loadActivitiesFromSupabase() {
+            try {
+                const allRows = [];
+                const pageSize = 1000;
+                let from = 0;
+
+                while (true) {
+                    const { data, error } = await supabaseClient
+                        .from('activities')
+                        .select('*')
+                        .order('start_time', { ascending: false })
+                        .range(from, from + pageSize - 1);
+
+                    if (error) {
+                        throw error;
+                    }
+
+                    if (!data || data.length === 0) {
+                        break;
+                    }
+
+                    allRows.push(...data);
+                    if (data.length < pageSize) {
+                        break;
+                    }
+                    from += pageSize;
+                }
+
+                fetchedActivities = allRows.map((item, idx) => {
+                    let parsedCoords = item.coords || [];
+                    if (parsedCoords.length === 0 && item.route_polyline && window.google && google.maps && google.maps.geometry) {
+                        try {
+                            const decoded = google.maps.geometry.encoding.decodePath(item.route_polyline);
+                            parsedCoords = decoded.map(p => ({ lat: p.lat(), lng: p.lng() }));
+                        } catch(e) {}
+                    }
+
+                    const dbGrade = Number(item.max_grade_percentage || item.max_grade || 0);
+                    const calculatedGrade = calculateMaxGrade(parsedCoords, item.altitudes);
+
+                    return {
+                        id: item.id || idx,
+                        owner: (item.athlete_name || item.owner || '').trim(),
+                        sport: (item.sport || item.sport_type || item.activity_type || item.type || 'Ciclismo').toString().trim(),
+                        title: item.title || 'Ruta Ciclismo',
+                        distance: Number(item.distance_km || item.distance || 0),
+                        duration: formatSecondsToHM(item.moving_seconds || 5400),
+                        elapsed_time: formatSecondsToHM(item.total_seconds || item.moving_seconds || 6300),
+                        elevation: Number(item.ascent_m || item.elevation || 0),
+                        avg_speed: Number(item.avg_speed_kmh || item.avg_speed || 0),
+                        max_speed: Number(item.max_speed_kmh || item.max_speed || 0),
+                        max_grade: dbGrade > 0 ? dbGrade : calculatedGrade,
+                        temperature: item.start_temperature !== undefined && item.start_temperature !== null ? item.start_temperature : '--',
+                        date: item.start_time ? new Date(item.start_time).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'}) : 'Hoy',
+                        coords: parsedCoords,
+                        route_polyline: item.route_polyline || null,
+                        altitudes: item.altitudes || []
+                    };
+                }).filter(act => act.owner.length > 0);
+
+                document.getElementById('kpiTotalActivities').innerHTML = `${fetchedActivities.length} <span class="text-sm font-normal text-slate-300">rutas</span>`;
+                renderActiveAthletesDropdown();
+                renderFilteredFeed();
+
+            } catch(e) {
+                useFallbackData();
+            }
+        }
+
+        function useFallbackData() {
+            document.getElementById('supabaseKpiStatus').textContent = "Sin conexión";
+            document.getElementById('supabaseKpiStatus').className = "text-xl font-extrabold text-amber-400 mt-1";
+            fetchedActivities = [];
+            document.getElementById('kpiTotalActivities').innerHTML = `0 <span class="text-sm font-normal text-slate-300">rutas</span>`;
+            renderActiveAthletesDropdown();
+            renderFilteredFeed();
+        }
+
+        function renderActiveAthletesDropdown() {
+            const container = document.getElementById('userDropdownMembers');
+            if (!container) return;
+
+            const counts = new Map();
+            for (const act of fetchedActivities) {
+                const name = (act.owner || '').trim();
+                if (!name) continue;
+                counts.set(name, (counts.get(name) || 0) + 1);
+            }
+
+            const activeAthletes = Array.from(counts.entries())
+                .filter(([, count]) => count > 0)
+                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'));
+
+            if (activeAthletes.length === 0) {
+                container.innerHTML = `<div class="px-4 py-2 text-xs text-slate-500">Sin deportistas con actividades</div>`;
+                return;
+            }
+
+            container.innerHTML = activeAthletes.map(([name, count]) => {
+                const avatarUrl = AVATARES[name] || AVATARES['Francisco López'];
+                const safeName = name.replace(/'/g, "\\'");
+                const safeAvatar = avatarUrl.replace(/'/g, "\\'");
+                return `
+                    <button onclick="filterByUser('${safeName}', '${safeAvatar}')" class="w-full text-left px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-lime-400 flex items-center justify-between gap-2">
+                        <span class="flex items-center space-x-2 truncate">
+                            <i class="fa-solid fa-circle text-[8px] text-lime-400"></i>
+                            <span class="truncate">${name}</span>
+                        </span>
+                        <span class="text-[11px] text-slate-400 font-mono">${count}</span>
+                    </button>
+                `;
+            }).join('');
+
+            const activeNames = activeAthletes.map(([name]) => name);
+            if (activeFilterUser !== 'Toda la familia' && !activeNames.includes(activeFilterUser)) {
+                filterByUser('Toda la familia', AVATARES['Francisco López']);
+            }
+        }
+
+        function triggerFileUpload() { document.getElementById('gpxFileInput').click(); }
+
+        function parseGPX(gpxXmlText) {
+            const parser = new DOMParser();
+            const xmlDoc = parser.parseFromString(gpxXmlText, "text/xml");
+            const trkpts = xmlDoc.querySelectorAll("trkpt");
+            
+            const coords = [];
+            const altitudes = [];
+            let totalDistKm = 0;
+            let totalElevGain = 0;
+            let lastAlt = null;
+
+            trkpts.forEach((pt, index) => {
+                const lat = parseFloat(pt.getAttribute("lat"));
+                const lng = parseFloat(pt.getAttribute("lon"));
+                const eleNode = pt.querySelector("ele");
+                const ele = eleNode ? parseFloat(eleNode.textContent) : 0;
+
+                if (!isNaN(lat) && !isNaN(lng)) {
+                    coords.push({ lat, lng });
+                    altitudes.push(ele);
+
+                    if (index > 0) {
+                        const prevPt = coords[index - 1];
+                        totalDistKm += haversineDistance(prevPt.lat, prevPt.lng, lat, lng);
+                        if (lastAlt !== null && ele > lastAlt) {
+                            totalElevGain += (ele - lastAlt);
+                        }
+                    }
+                    lastAlt = ele;
+                }
+            });
+
+            return {
+                coords,
+                altitudes,
+                distance: parseFloat(totalDistKm.toFixed(1)),
+                elevation: Math.round(totalElevGain)
+            };
+        }
+
+        function haversineDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; 
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon/2) * Math.sin(dLon/2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        async function uploadRouteToSupabase(input) {
+            const file = input.files[0];
+            if (!file) return;
+
+            showToast(`Procesando ${file.name}...`);
+            const reader = new FileReader();
+
+            reader.onload = async (e) => {
+                const content = e.target.result;
+                let parsed = { coords: [], altitudes: [], distance: 0, elevation: 0 };
+
+                if (file.name.toLowerCase().endsWith('.gpx')) {
+                    parsed = parseGPX(content);
+                }
+
+                const newActivity = {
+                    athlete_name: activeFilterUser === 'Toda la familia' ? 'Francisco López' : activeFilterUser,
+                    title: file.name.replace(/\.[^/.]+$/, ""),
+                    distance_km: parsed.distance || 25.0,
+                    moving_seconds: 5400,
+                    total_seconds: 6300,
+                    ascent_m: parsed.elevation || 150,
+                    avg_speed_kmh: 21.5,
+                    max_speed_kmh: 42.0,
+                    max_grade_percentage: calculateMaxGrade(parsed.coords, parsed.altitudes),
+                    start_temperature: 20.0,
+                    start_time: new Date().toISOString(),
+                    coords: parsed.coords,
+                    altitudes: parsed.altitudes
+                };
+
+                if (supabaseClient) {
+                    try {
+                        await supabaseClient.from('activities').insert([newActivity]);
+                        showToast('¡Ruta guardada en Supabase!');
+                        loadActivitiesFromSupabase();
+                    } catch(err) {
+                        fetchedActivities.unshift({
+                            ...newActivity,
+                            owner: newActivity.athlete_name,
+                            sport: 'Ciclismo',
+                            distance: newActivity.distance_km,
+                            duration: '1h 30m',
+                            elapsed_time: '1h 45m',
+                            elevation: newActivity.ascent_m,
+                            avg_speed: newActivity.avg_speed_kmh,
+                            max_speed: newActivity.max_speed_kmh,
+                            max_grade: newActivity.max_grade_percentage,
+                            temperature: newActivity.start_temperature,
+                            date: 'Hoy'
+                        });
+                        renderActiveAthletesDropdown();
+                        renderFilteredFeed();
+                        showToast('Guardado temporal en memoria.');
+                    }
+                } else {
+                    fetchedActivities.unshift(newActivity);
+                    renderActiveAthletesDropdown();
+                    renderFilteredFeed();
+                    showToast('Ruta cargada correctamente.');
+                }
+            };
+
+            reader.readAsText(file);
+        }
+
+        function filterByUser(userName, avatarUrl) {
+            activeFilterUser = userName;
+            document.getElementById('activeUserName').textContent = userName;
+            document.getElementById('activeAvatar').src = avatarUrl;
+            document.getElementById('userDropdown').classList.add('hidden');
+            renderFilteredFeed();
+        }
+
+        function renderFilteredFeed() {
+            const feed = document.getElementById('activitiesFeed');
+            const filtered = activeFilterUser === 'Toda la familia' 
+                ? fetchedActivities 
+                : fetchedActivities.filter(a => a.owner.toLowerCase() === activeFilterUser.toLowerCase());
+
+            if (filtered.length === 0) {
+                feed.innerHTML = `<div class="bg-slate-900 border border-slate-800 p-8 rounded-2xl text-center text-slate-400">No hay actividades para ${activeFilterUser}.</div>`;
+                return;
+            }
+
+            let html = '';
+            filtered.forEach((act, index) => {
+                const avatarUrl = AVATARES[act.owner] || AVATARES['Francisco López'];
+
+                html += `
+                    <div class="bg-slate-900/90 border border-slate-800 hover:border-lime-500/40 transition-all rounded-2xl overflow-hidden shadow-xl p-5 space-y-3 cursor-pointer" onclick="openRouteDetailPageByIndex(${index})">
+                        <div class="flex items-start justify-between">
+                            <div class="flex items-center space-x-3.5">
+                                <img src="${avatarUrl}" class="w-11 h-11 rounded-full object-cover ring-2 ring-lime-400">
+                                <div>
+                                    <div class="flex items-center space-x-2">
+                                        <h3 class="font-bold text-slate-100">${act.owner}</h3>
+                                        <span class="text-xs bg-lime-500/10 text-lime-400 px-2 py-0.5 rounded-md font-semibold border border-lime-500/20">${act.sport || 'Ciclismo'}</span>
+                                    </div>
+                                    <p class="text-xs text-slate-400 mt-0.5"><i class="fa-regular fa-clock mr-1"></i> ${act.date}</p>
+                                </div>
+                            </div>
+                            <span class="text-xs text-lime-400 bg-slate-950 px-3 py-1 rounded-xl border border-slate-800 font-semibold flex items-center gap-1.5">
+                                Ver Detalles <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 class="text-lg font-extrabold text-slate-100 mb-2 hover:text-lime-400 transition-colors">
+                                ${act.title}
+                            </h4>
+                            <div class="w-full h-72 rounded-xl overflow-hidden border border-slate-800 bg-slate-950 relative flex items-center justify-center text-xs text-slate-500">
+                                <div id="thumb-map-${index}" class="w-full h-full pointer-events-none"></div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-2 bg-slate-950/60 p-3 rounded-xl border border-slate-800/80 text-center mt-3">
+                                <div><p class="text-[11px] text-slate-400 uppercase">Distancia</p><p class="text-lg font-extrabold text-slate-100">${act.distance} <span class="text-xs text-slate-400 font-normal">km</span></p></div>
+                                <div><p class="text-[11px] text-slate-400 uppercase">Desnivel</p><p class="text-lg font-extrabold text-lime-400">+${act.elevation} <span class="text-xs text-slate-400 font-normal">m</span></p></div>
+                                <div><p class="text-[11px] text-slate-400 uppercase">Vel. Media</p><p class="text-lg font-extrabold text-slate-100">${act.avg_speed} <span class="text-xs text-slate-400 font-normal">km/h</span></p></div>
+                            </div>
+                        </div>
+                    </div>`;
+            });
+
+            feed.innerHTML = html;
+
+            setTimeout(() => {
+                filtered.forEach((act, index) => {
+                    const container = document.getElementById(`thumb-map-${index}`);
+                    if (!container) return;
+
+                    if (!window.google || !google.maps) {
+                        container.innerHTML = `<div class="p-4 text-center text-slate-500">Vista previa del mapa de la ruta (${act.distance} km)</div>`;
+                        return;
+                    }
+
+                    try {
+                        let routeCoords = [];
+                        if (act.route_polyline && google.maps.geometry) {
+                            try {
+                                const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
+                                routeCoords = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
+                            } catch(e) {}
+                        }
+                        if (routeCoords.length === 0 && act.coords && act.coords.length > 0) {
+                            routeCoords = act.coords.map(pt => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
+                        }
+                        if (routeCoords.length === 0) {
+                            routeCoords = [{lat: 37.5488, lng: -5.8715}, {lat: 37.5600, lng: -5.8550}];
+                        }
+
+                        const miniMap = new google.maps.Map(container, {
+                            zoom: 12,
+                            center: routeCoords[0],
+                            disableDefaultUI: true,
+                            draggable: false,
+                            zoomControl: false,
+                            scrollwheel: false,
+                            keyboardShortcuts: false,
+                            mapTypeId: 'roadmap'
+                        });
+
+                        const miniPolyline = new google.maps.Polyline({
+                            path: routeCoords,
+                            strokeColor: '#84cc16',
+                            strokeOpacity: 1.0,
+                            strokeWeight: 4
+                        });
+                        miniPolyline.setMap(miniMap);
+
+                        const bounds = new google.maps.LatLngBounds();
+                        routeCoords.forEach(coord => bounds.extend(coord));
+                        miniMap.fitBounds(bounds);
+                    } catch(e) {
+                        container.innerHTML = `<div class="p-4 text-center text-slate-500">Ruta de ${act.distance} km</div>`;
+                    }
+                });
+            }, 100);
+        }
+
+        function openRouteDetailPageByIndex(index) {
+            const filtered = activeFilterUser === 'Toda la familia' 
+                ? fetchedActivities 
+                : fetchedActivities.filter(a => a.owner.toLowerCase() === activeFilterUser.toLowerCase());
+            
+            const act = filtered[index] || fetchedActivities[0];
+            if (!act) return;
+            
+            document.getElementById('detailTitle').textContent = act.title;
+            document.getElementById('detailSubtitle').textContent = `${act.owner} · ${act.date}`;
+            document.getElementById('detailDistance').textContent = act.distance + ' km';
+            document.getElementById('detailElevation').textContent = '+' + act.elevation + ' m';
+            document.getElementById('detailSpeed').textContent = act.avg_speed + ' km/h';
+            document.getElementById('detailMaxSpeed').textContent = (act.max_speed || 0) + ' km/h';
+            document.getElementById('detailDuration').textContent = act.duration;
+            document.getElementById('detailElapsedTime').textContent = act.elapsed_time;
+            document.getElementById('detailMaxGrade').textContent = (act.max_grade || 0) + ' %';
+            document.getElementById('detailTemperature').textContent = (act.temperature !== undefined && act.temperature !== null && act.temperature !== '--' ? act.temperature + ' °C' : '--');
+
+            document.getElementById('routeDetailPage').classList.remove('hidden');
+
+            setTimeout(() => {
+                const mapContainer = document.getElementById('googleDetailMap');
+
+                if (!window.google || !google.maps) {
+                    mapContainer.innerHTML = `<div class="p-6 text-center text-slate-400">Cuota diaria de Google Maps alcanzada. Límite restaurado en 24h.</div>`;
+                } else {
+                    try {
+                        let routeCoords = [];
+
+                        if (act.route_polyline && google.maps.geometry) {
+                            try {
+                                const decodedPath = google.maps.geometry.encoding.decodePath(act.route_polyline);
+                                routeCoords = decodedPath.map(pt => ({ lat: pt.lat(), lng: pt.lng() }));
+                            } catch(e) {}
+                        }
+
+                        if (routeCoords.length === 0 && act.coords && Array.isArray(act.coords) && act.coords.length > 0) {
+                            routeCoords = act.coords.map(pt => {
+                                if (typeof pt === 'object' && pt.lat !== undefined && pt.lng !== undefined) {
+                                    return { lat: Number(pt.lat), lng: Number(pt.lng) };
+                                }
+                                if (Array.isArray(pt) && pt.length >= 2) {
+                                    return { lat: Number(pt[0]), lng: Number(pt[1]) };
+                                }
+                                return null;
+                            }).filter(pt => pt !== null);
+                        }
+
+                        if (routeCoords.length === 0) {
+                            routeCoords = [
+                                {lat: 37.5488, lng: -5.8715},
+                                {lat: 37.5600, lng: -5.8550},
+                                {lat: 37.5800, lng: -5.8300},
+                                {lat: 37.5500, lng: -5.8100},
+                                {lat: 37.5300, lng: -5.8450},
+                                {lat: 37.5488, lng: -5.8715}
+                            ];
+                        }
+
+                        const mapOptions = {
+                            zoom: 13,
+                            center: routeCoords[0],
+                            mapTypeId: 'roadmap'
+                        };
+
+                        googleMapInstance = new google.maps.Map(mapContainer, mapOptions);
+
+                        if (googlePolylineInstance) {
+                            googlePolylineInstance.setMap(null);
+                        }
+
+                        googlePolylineInstance = new google.maps.Polyline({
+                            path: routeCoords,
+                            geodesic: true,
+                            strokeColor: '#84cc16',
+                            strokeOpacity: 0.9,
+                            strokeWeight: 5
+                        });
+
+                        googlePolylineInstance.setMap(googleMapInstance);
+
+                        const bounds = new google.maps.LatLngBounds();
+                        routeCoords.forEach(coord => bounds.extend(coord));
+                        googleMapInstance.fitBounds(bounds);
+                    } catch(e) {
+                        mapContainer.innerHTML = `<div class="p-6 text-center text-slate-400">Cuota diaria de Google Maps alcanzada. Límite restaurado en 24h.</div>`;
+                    }
+                }
+
+                const ctx = document.getElementById('detailElevationChart').getContext('2d');
+                if (detailChartInstance) detailChartInstance.destroy();
+                
+                const altitudes = (act.altitudes && act.altitudes.length > 0) ? act.altitudes : [15, 45, 120, 210, 180, 45, 15];
+                detailChartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: altitudes.map((_, i) => `${(i * (act.distance / altitudes.length)).toFixed(1)} km`),
+                        datasets: [{
+                            label: 'Altitud (m)',
+                            data: altitudes,
+                            borderColor: '#84cc16',
+                            backgroundColor: 'rgba(132, 204, 22, 0.15)',
+                            fill: true,
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } },
+                            y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }
+                        }
+                    }
+                });
+            }, 250);
+        }
+
+        function closeRouteDetailPage() { document.getElementById('routeDetailPage').classList.add('hidden'); }
+
+        function openAvatarModal(memberName, imgId) {
+            currentAvatarImgId = imgId;
+            document.getElementById('avatarModalTitle').innerHTML = `<i class="fa-solid fa-camera text-lime-400"></i> Cambiar Avatar de ${memberName}`;
+            document.getElementById('newAvatarUrlInput').value = document.getElementById(imgId).src;
+            document.getElementById('avatarModal').classList.remove('hidden');
+        }
+
+        function closeAvatarModal() { document.getElementById('avatarModal').classList.add('hidden'); }
+
+        function saveNewAvatar() {
+            const newUrl = document.getElementById('newAvatarUrlInput').value.trim();
+            if (newUrl && currentAvatarImgId) {
+                document.getElementById(currentAvatarImgId).src = newUrl;
+                closeAvatarModal();
+                showToast('¡Avatar actualizado con éxito!');
+            }
+        }
+
+        function verifyPin() {
+            const inputVal = document.getElementById('singlePinInput').value;
+            if (inputVal === CORRECT_PIN) {
+                sessionStorage.setItem('teamtracker_unlocked', 'true');
+                document.getElementById('pinLockScreen').classList.add('hidden');
+                initCharts();
+            } else {
+                document.getElementById('pinError').classList.remove('hidden');
+                document.getElementById('singlePinInput').value = '';
+                document.getElementById('singlePinInput').focus();
+            }
+        }
+
+        function handlePinKeydown(event) {
+            document.getElementById('pinError').classList.add('hidden');
+            if (event.key === 'Enter') {
+                verifyPin();
+            }
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toastNotification');
+            document.getElementById('toastMessage').textContent = message;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => toast.classList.add('translate-y-20', 'opacity-0'), 3000);
+        }
+
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('bg-lime-500', 'text-slate-950', 'shadow-md');
+                btn.classList.add('text-slate-400');
+            });
+            document.getElementById('section-' + tabId).classList.remove('hidden');
+            const activeNav = document.getElementById('nav-' + tabId);
+            if (activeNav) {
+                activeNav.classList.add('bg-lime-500', 'text-slate-950', 'shadow-md');
+                activeNav.classList.remove('text-slate-400');
+            }
+        }
+
+        function toggleUserDropdown() { document.getElementById('userDropdown').classList.toggle('hidden'); }
+
+        function initCharts() {
+            const ctx1 = document.getElementById('chart-km-monthly')?.getContext('2d');
+            if (ctx1) {
+                new Chart(ctx1, {
+                    type: 'bar',
+                    data: {
+                        labels: ['Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre'],
+                        datasets: [
+                            { label: 'Francisco López', data: [210, 320, 280, 390, 428], backgroundColor: '#84cc16' },
+                            { label: 'Ana María Gil', data: [150, 190, 210, 250, 280], backgroundColor: '#06b6d4' },
+                            { label: 'Marina López', data: [80, 110, 95, 140, 160], backgroundColor: '#f97316' },
+                            { label: 'Philipp Singer', data: [60, 90, 80, 100, 120], backgroundColor: '#a855f7' }
+                        ]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#94a3b8' } } }, scales: { x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }, y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } } } }
+                });
+            }
+
+            const ctx2 = document.getElementById('chart-elevation-pie')?.getContext('2d');
+            if (ctx2) {
+                new Chart(ctx2, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Francisco López', 'Ana María Gil', 'Marina López', 'Philipp Singer'],
+                        datasets: [{ data: [4920, 3100, 1800, 1200], backgroundColor: ['#84cc16', '#06b6d4', '#f97316', '#a855f7'] }]
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#94a3b8' } } } }
+                });
+            }
+        }
+    </script>
+</body>
+</html>
